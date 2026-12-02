@@ -351,6 +351,9 @@ function activeUserId() { return state.profile ? state.profile.id : null; }
 // tablero 2+ de vuelta al primero.
 async function reloadState(pizarraId) {
   const data = await dataApi.fetchInitialState(pizarraId || state.currentPizarraId);
+  // Vencimiento = ultimo hito (ver fechaLimiteDesdeHitos); cubre tambien
+  // datos guardados antes de esta regla.
+  data.temas.forEach((t) => { const f = fechaLimiteDesdeHitos(t); if (f) t.fechaLimite = f; });
   state.temas = data.temas;
   state.expedientes = data.expedientes;
   state.responsables = data.responsables;
@@ -2198,6 +2201,37 @@ function hitosDe(t) {
   return t && t.usaHitos !== false ? (t.hitos || []) : [];
 }
 
+// Si la tarjeta usa hitos y alguno tiene fecha, el vencimiento del tema es
+// la fecha del ULTIMO hito (la mas tardia, este cerrado o no). null = el
+// tema no tiene hitos con fecha y conserva su vencimiento propio.
+function fechaLimiteDesdeHitos(t) {
+  const fechas = hitosDe(t).map((h) => h.fechaLimite).filter(Boolean).sort();
+  return fechas.length ? fechas[fechas.length - 1] : null;
+}
+
+// Aplica fechaLimiteDesdeHitos al tema (en memoria y, si ya existe en la
+// base, tambien en Supabase) y actualiza el campo del formulario si esta
+// abierto. Se llama despues de agregar/editar/borrar un hito.
+async function sincronizarFechaTema(tema) {
+  const f = fechaLimiteDesdeHitos(tema);
+  const input = document.getElementById("taskFechaLimiteInput");
+  if (input) {
+    input.readOnly = Boolean(f);
+    input.classList.toggle("fecha-desde-hitos", Boolean(f));
+    input.title = f ? "Se toma de la fecha del ultimo hito" : "";
+  }
+  if (!f || f === tema.fechaLimite) return;
+  tema.fechaLimite = f;
+  if (input) { input.value = f; input.dispatchEvent(new Event("input")); }
+  if (!isPersistedTema(tema)) return;
+  try {
+    await dataApi.setTemaFechaLimite(tema.id, f);
+  } catch (err) {
+    console.error(err);
+    showToast("No se pudo actualizar el vencimiento del tema");
+  }
+}
+
 // Temas abiertos con al menos un hito abierto ya vencido -- en el dashboard
 // se muestran como "Revisar tarjeta X - Hito vencido" (una alerta por tema,
 // no una por hito). El vencimiento propiamente dicho es solo el del tema.
@@ -3889,6 +3923,10 @@ function bindCalGrid(events) {
       if (!dragId) return;
       const id = dragId; dragId = "";
       const nuevaFecha = day.dataset.date;
+      if (fechaLimiteDesdeHitos(state.temas.find((t) => t.id === id))) {
+        showToast("El vencimiento de este tema lo define su último hito");
+        return;
+      }
       await withBusy(async () => {
         await dataApi.setTemaFechaLimite(id, nuevaFecha);
         await dataApi.logActivity(id, "Fecha modificada por calendario");
@@ -5547,6 +5585,7 @@ function wireHitoEditPanel(tema, hito, panelWrap, refreshCallback) {
     }
     tema.historial.push({ event: `Hito ${hito.id} editado`, at: fmtDate(new Date()), by: activeUserName() });
     tema.ultimaActualizacion = fmtDate(new Date());
+    await sincronizarFechaTema(tema);
     renderAll();
     refreshCallback();
   });
@@ -5702,8 +5741,8 @@ function buildDatosFieldsHtml(draft, mode) {
     : `<label>Inicio<div class="task-view-value">${fmtDateNice(draft.fechaInicio)}</div></label>`;
 
   const vencimientoField = editable
-    ? `<label>Vencimiento<input type="date" name="fechaLimite" id="taskFechaLimiteInput" value="${draft.fechaLimite || fmtDate(new Date())}" /></label>`
-    : `<label>Vencimiento<div class="task-view-value">${fmtDateNice(draft.fechaLimite)}</div></label>`;
+    ? `<label>Vencimiento<input type="date" name="fechaLimite" id="taskFechaLimiteInput" value="${draft.fechaLimite || fmtDate(new Date())}" ${fechaLimiteDesdeHitos(draft) ? 'readonly class="fecha-desde-hitos" title="Se toma de la fecha del ultimo hito"' : ""} /></label>`
+    : `<label>Vencimiento<div class="task-view-value">${fmtDateNice(draft.fechaLimite)}${fechaLimiteDesdeHitos(draft) ? ` <span class="fecha-desde-hitos-hint">(último hito)</span>` : ""}</div></label>`;
 
   const diasField = `<label>Días restantes<div class="task-view-value">${diasRestantesBadge(draft.fechaLimite || "", esTemaFinalizado(draft) ? draft.fechaCierre : null, editable ? "taskDiasBadge" : undefined)}</div></label>`;
 
@@ -5964,6 +6003,14 @@ function wireHitosListButtons(draft, mode) {
   document.getElementById("taskUsaHitosChk")?.addEventListener("change", (e) => {
     draft.usaHitos = e.target.checked;
     refreshTaskGeneralPane(draft, mode);
+    // Solo el campo (sin persistir): el tema se guarda con "Guardar cambios".
+    const f = fechaLimiteDesdeHitos(draft);
+    const input = document.getElementById("taskFechaLimiteInput");
+    if (input) {
+      input.readOnly = Boolean(f);
+      input.classList.toggle("fecha-desde-hitos", Boolean(f));
+      if (f) { input.value = f; input.dispatchEvent(new Event("input")); }
+    }
   });
   const list = document.getElementById("taskHitosList");
   if (!list) return;
@@ -6095,6 +6142,7 @@ function wireAddHitoInline(draft) {
       }
       draft.historial.push({ event: "Hito agregado", at: fmtDate(new Date()), by: activeUserName() });
       draft.ultimaActualizacion = fmtDate(new Date());
+      await sincronizarFechaTema(draft);
       renderAll();
       refreshTaskGeneralPane(draft, "edit");
     });
@@ -7053,6 +7101,8 @@ function renderTaskFormShell(draft, isEdit, initialMode) {
     delete data.numero;
 
     Object.assign(draft, data);
+    const fechaHitos = fechaLimiteDesdeHitos(draft);
+    if (fechaHitos) draft.fechaLimite = fechaHitos;
     // El <select name="estado"> sigue ofreciendo nombres (STATES); se resuelve
     // a la columna real de la pizarra actual para persistir columna_id.
     const selCol = state.columnas.find((c) => c.nombre === draft.estado);
@@ -7246,6 +7296,7 @@ function openHitoForm(tema, existing = null, opts = {}) {
     }
     tema.historial.push({ event: isEdit ? `Hito ${existing.id} editado` : "Hito agregado", at: fmtDate(new Date()), by: activeUserName() });
     tema.ultimaActualizacion = fmtDate(new Date());
+    await sincronizarFechaTema(tema);
     els.modalForm.close();
     renderAll();
     if (opts.onSaved) opts.onSaved(); else openTemaFormById(tema.id, { activeTab: "general" });
@@ -7265,6 +7316,7 @@ async function deleteHito(tema, hitoId, opts = {}) {
   tema.hitos = tema.hitos.filter((h) => h.id !== hitoId);
   tema.historial.push({ event: `Hito ${hitoId} eliminado`, at: fmtDate(new Date()), by: activeUserName() });
   tema.ultimaActualizacion = fmtDate(new Date());
+  await sincronizarFechaTema(tema);
   renderAll();
   if (opts.onSaved) opts.onSaved(); else openTemaFormById(tema.id, { activeTab: "general" });
 }
