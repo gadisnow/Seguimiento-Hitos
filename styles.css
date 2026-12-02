@@ -4894,12 +4894,15 @@ html[data-theme="dark"] .rol-viewer { background: rgba(148,163,184,0.22); color:
 }
 
 /* ---- Interruptor "Este tema usa hitos" (038) ---- */
+/* #taskForm label es display:grid y #taskForm input width:100% -- se pisan
+   con el mismo selector con ID para que quede tilde + texto a la izquierda. */
+#taskForm label.task-usa-hitos,
 .task-usa-hitos {
-  display: inline-flex; align-items: center; gap: 8px;
-  margin: 4px 0 10px; font-size: 13px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 8px; width: auto;
+  margin: 4px 0 10px; font-size: 13px; font-weight: 500;
   color: var(--text); cursor: pointer;
 }
-.task-usa-hitos input { margin: 0; }
+#taskForm .task-usa-hitos input[type="checkbox"] { width: auto; margin: 0; flex-shrink: 0; }
 .task-usa-hitos-note { margin: 0 0 10px; font-size: 12.5px; color: var(--muted); }
 
 /* Vencimiento del tema tomado del ultimo hito: campo de solo lectura. */

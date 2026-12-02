@@ -5915,7 +5915,7 @@ function usaHitosToggleHtml(draft, mode) {
   return `
     <label class="task-usa-hitos">
       <input type="checkbox" id="taskUsaHitosChk" ${on ? "checked" : ""} />
-      <span>Este tema usa hitos</span>
+      <span>Hitos: <strong>${on ? "Sí" : "No"}</strong></span>
     </label>
     ${!on && n ? `<p class="task-usa-hitos-note">Este tema tiene ${n} hito${n === 1 ? "" : "s"} guardado${n === 1 ? "" : "s"}: quedan ocultos, no se borran.</p>` : ""}`;
 }
