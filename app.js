@@ -7650,7 +7650,8 @@ function renderNotaGrupoPills() {
 // Un chip por tema vinculado (una nota puede tener varios, ver
 // 039_notas_varios_temas.sql). Los ids de temas que ya no existen se omiten.
 function notaTemaChipsHtml(n) {
-  return (n.temaIds || [])
+  const etiquetas = (n.etiquetas || []).map((et) => etiquetaChipHtml(et)).join("");
+  return etiquetas + (n.temaIds || [])
     .map((id) => state.temas.find((t) => t.id === id))
     .filter(Boolean)
     .map((t) => `<button type="button" class="nota-chip nota-chip-link" data-nota-open-tema="${escHtml(t.id)}">${icon("enlace", 11)} ${escHtml(t.nombre)}</button>`)
@@ -7932,6 +7933,12 @@ function openNotaDetailEditForm(notaId, grupoId, originEl = null) {
   const grupos = (state.notasGrupos || []).slice().sort((a, b) => a.nombre.localeCompare(b.nombre));
   const temasOrdenados = state.temas.slice().sort((a, b) => a.nombre.localeCompare(b.nombre));
   const grupoActual = existing ? existing.grupoId : grupoId;
+  // Opciones: catalogo de etiquetas (mismo que los temas) + las que la nota
+  // ya tenga aunque hayan salido del catalogo, para no perderlas al guardar.
+  const colorPorEtiqueta = tagColorMap();
+  (existing?.etiquetas || []).forEach((et) => { if (et.nombre && !colorPorEtiqueta.has(et.nombre)) colorPorEtiqueta.set(et.nombre, et.color); });
+  const etiquetasDisponibles = [...colorPorEtiqueta].map(([nombre, color]) => ({ nombre, color })).sort((a, b) => a.nombre.localeCompare(b.nombre));
+  const etiquetasActuales = new Set((existing?.etiquetas || []).map((et) => et.nombre));
   els.dynamicForm.innerHTML = `
     <div class="nota-popup-shell">
       <div class="nota-popup-head-row">
@@ -7957,6 +7964,16 @@ function openNotaDetailEditForm(notaId, grupoId, originEl = null) {
                 <input type="checkbox" value="${escHtml(t.id)}" ${(existing?.temaIds || []).includes(t.id) ? "checked" : ""} />
                 <span>${escHtml(t.nombre)}</span>
               </label>`).join("") || `<p class="nota-temas-empty">No hay temas en esta pizarra.</p>`}
+          </div>
+        </details>
+        <details class="nota-temas-picker" id="notaPopupEditEtiquetas">
+          <summary><span id="notaPopupEditEtiquetasLabel"></span></summary>
+          <div class="nota-temas-list">
+            ${etiquetasDisponibles.map((et) => `
+              <label class="nota-temas-opt">
+                <input type="checkbox" value="${escHtml(et.nombre)}" ${etiquetasActuales.has(et.nombre) ? "checked" : ""} />
+                ${etiquetaChipHtml(et)}
+              </label>`).join("") || `<p class="nota-temas-empty">No hay etiquetas creadas. Se crean desde un tema.</p>`}
           </div>
         </details>
         <div class="task-feed-quill-wrap"><div id="notaPopupEditQuill"></div></div>
@@ -8017,6 +8034,18 @@ function openNotaDetailEditForm(notaId, grupoId, originEl = null) {
   temasPicker.addEventListener("change", (e) => {
     if (e.target.matches('input[type="checkbox"]')) { actualizarLabelTemas(); marcarDirty(); }
   });
+  const etiquetasPicker = document.getElementById("notaPopupEditEtiquetas");
+  const etiquetasElegidas = () => [...etiquetasPicker.querySelectorAll('input[type="checkbox"]:checked')]
+    .map((c) => ({ nombre: c.value, color: colorPorEtiqueta.get(c.value) || "" }));
+  const actualizarLabelEtiquetas = () => {
+    const ets = etiquetasElegidas();
+    document.getElementById("notaPopupEditEtiquetasLabel").textContent =
+      !ets.length ? "Sin etiquetas" : ets.length === 1 ? `Etiqueta: ${ets[0].nombre}` : `${ets.length} etiquetas`;
+  };
+  actualizarLabelEtiquetas();
+  etiquetasPicker.addEventListener("change", (e) => {
+    if (e.target.matches('input[type="checkbox"]')) { actualizarLabelEtiquetas(); marcarDirty(); }
+  });
   document.getElementById("notaPopupEditTemasSearch")?.addEventListener("input", (e) => {
     const q = msNorm(e.target.value.trim());
     temasPicker.querySelectorAll(".nota-temas-opt").forEach((opt) => { opt.hidden = Boolean(q) && !opt.dataset.nombre.includes(q); });
@@ -8033,6 +8062,7 @@ function openNotaDetailEditForm(notaId, grupoId, originEl = null) {
     const titulo = document.getElementById("notaPopupEditTitulo").value.trim();
     const nuevoGrupoId = document.getElementById("notaPopupEditGrupo").value || null;
     const temaIds = temasElegidos();
+    const etiquetas = etiquetasElegidas();
     const html = notaPopupQuillInstance.root.innerHTML;
     const plain = notaPopupQuillInstance.getText().trim();
     if (!titulo && !plain) { showToast("La nota necesita un titulo o contenido."); return; }
@@ -8042,8 +8072,8 @@ function openNotaDetailEditForm(notaId, grupoId, originEl = null) {
     const cambioDeGrupo = nuevoGrupoId && nuevoGrupoId !== (existing?.grupoId || null);
     const orden = cambioDeGrupo ? nextOrdenEnGrupo(nuevoGrupoId) : undefined;
     const ok = await withBusy(async () => {
-      if (existing) await dataApi.updateNota(notaId, titulo, html, { grupoId: nuevoGrupoId, temaIds, orden });
-      else await dataApi.createNota(titulo, html, { grupoId: nuevoGrupoId, temaIds, orden: orden ?? null });
+      if (existing) await dataApi.updateNota(notaId, titulo, html, { grupoId: nuevoGrupoId, temaIds, etiquetas, orden });
+      else await dataApi.createNota(titulo, html, { grupoId: nuevoGrupoId, temaIds, etiquetas, orden: orden ?? null });
       await reloadState();
     });
     if (!ok) return;

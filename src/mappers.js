@@ -281,6 +281,7 @@ export function notaFromRow(r) {
     grupoId: r.grupo_id || null,
     // Varios temas por nota (039_notas_varios_temas.sql); tema_id es el
     // campo viejo de un solo tema, se usa solo si el array viene vacio.
+    etiquetas: Array.isArray(r.etiquetas) ? r.etiquetas : [],
     temaIds: Array.isArray(r.tema_ids) && r.tema_ids.length ? r.tema_ids : (r.tema_id ? [r.tema_id] : []),
     orden: r.orden,
     userId: r.user_id || null,

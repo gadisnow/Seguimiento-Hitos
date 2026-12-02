@@ -302,7 +302,7 @@ export async function deleteComentario(id) {
 // restringido al autor). grupoId agrupa tipo carpeta (ver notas_grupos
 // mas abajo) -- una nota pertenece a un grupo o ninguno.
 // =====================================================================
-export async function createNota(titulo, contenidoHtml, { grupoId = null, temaIds = [], orden = null } = {}) {
+export async function createNota(titulo, contenidoHtml, { grupoId = null, temaIds = [], etiquetas = [], orden = null } = {}) {
   const id = crypto.randomUUID();
   const userId = currentUserId();
   const autorNombre = currentUserName();
@@ -316,19 +316,21 @@ export async function createNota(titulo, contenidoHtml, { grupoId = null, temaId
     grupo_id: grupoId,
     tema_ids: temaIds,
     tema_id: temaIds[0] || null,
+    etiquetas,
     orden,
     user_id: userId,
     autor_nombre: autorNombre
   }));
   const now = new Date().toISOString();
-  return { id, titulo: tituloLimpio, contenido: contenidoLimpio, grupoId, temaIds, orden, userId, autor: autorNombre, createdAt: now, updatedAt: now };
+  return { id, titulo: tituloLimpio, contenido: contenidoLimpio, grupoId, temaIds, etiquetas, orden, userId, autor: autorNombre, createdAt: now, updatedAt: now };
 }
 
 // orden: undefined = no tocar (default, para cuando solo cambia titulo/
 // contenido/tema); se pasa un numero explicito cuando la nota entra a un
 // grupo distinto del que tenia y hay que mandarla al final (ver
 // nextOrdenEnGrupo en app.js).
-export async function updateNota(id, titulo, contenidoHtml, { grupoId = null, temaIds = [], orden } = {}) {
+// etiquetas: undefined = no tocar (mover de grupo no las pisa).
+export async function updateNota(id, titulo, contenidoHtml, { grupoId = null, temaIds = [], etiquetas, orden } = {}) {
   const patch = {
     titulo: (titulo || "").trim(),
     contenido: DOMPurify.sanitize(contenidoHtml),
@@ -338,6 +340,7 @@ export async function updateNota(id, titulo, contenidoHtml, { grupoId = null, te
     updated_at: new Date().toISOString()
   };
   if (orden !== undefined) patch.orden = orden;
+  if (etiquetas !== undefined) patch.etiquetas = etiquetas;
   must(await supabase.from("notas").update(patch).eq("id", id).eq("pizarra_id", currentPizarraId));
 }
 
