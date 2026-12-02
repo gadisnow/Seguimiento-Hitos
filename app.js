@@ -1820,7 +1820,7 @@ function fillFilterOptions() {
   );
   fillSelect(els.fEtiqueta, etiquetasActivas, "Etiquetas");
 
-  fillSelect(els.fHResponsable, unique(visibles.flatMap((t) => t.hitos.map((h) => h.responsable))), "Responsable");
+  fillSelect(els.fHResponsable, unique(visibles.flatMap((t) => hitosDe(t).map((h) => h.responsable))), "Responsable");
   fillSelect(els.fHEstado, STATES, "Estado");
   fillSelect(els.fHPrioridad, ["Alta", "Media", "Baja"], "Prioridad");
   fillSelect(els.fHEtiqueta, etiquetasActivas, "Etiquetas");
@@ -2191,9 +2191,23 @@ function dashboardTrueBaseTemas() {
   return state.temas.filter(isTemaVisible).filter((t) => !t.esArchivado);
 }
 
+// Hitos que cuentan para vistas, alertas y reportes: un tema con "usa
+// hitos" apagado (ver 038_temas_usa_hitos.sql) no muestra los suyos, aunque
+// los tenga guardados. El formulario del tema sigue usando t.hitos directo.
+function hitosDe(t) {
+  return t && t.usaHitos !== false ? (t.hitos || []) : [];
+}
+
+// Temas abiertos con al menos un hito abierto ya vencido -- en el dashboard
+// se muestran como "Revisar tarjeta X - Hito vencido" (una alerta por tema,
+// no una por hito). El vencimiento propiamente dicho es solo el del tema.
+function temasConHitoVencido(temas) {
+  return temas.filter((t) => !esTemaFinalizado(t) && hitosDe(t).some((h) => h.estado !== "Cerrado" && daysUntil(h.fechaLimite) < 0));
+}
+
 function computeDashboardKpis(temas) {
   const today = fmtDate(new Date());
-  const allHitos = temas.flatMap((t) => t.hitos);
+  const allHitos = temas.flatMap(hitosDe);
   const activos = temas.filter((t) => !esTemaFinalizado(t)).length;
   const vencidosTemas = temas.filter((t) => !esTemaFinalizado(t) && daysUntil(t.fechaLimite) < 0).length;
   const hitosVencidos = allHitos.filter((h) => h.estado !== "Cerrado" && daysUntil(h.fechaLimite) < 0).length;
@@ -2272,7 +2286,7 @@ function getFilteredTemas() {
     if (!q) return true;
     const blobTema = [t.id, t.nombre, t.expediente, t.responsable, t.solicitante, t.descripcion, t.estado].join(" ").toLowerCase();
     if (blobTema.includes(q)) return true;
-    const hitosMatch = t.hitos.some((h) => [h.nombre, h.responsable, h.descripcion || "", h.estado, h.expediente || ""].join(" ").toLowerCase().includes(q));
+    const hitosMatch = hitosDe(t).some((h) => [h.nombre, h.responsable, h.descripcion || "", h.estado, h.expediente || ""].join(" ").toLowerCase().includes(q));
     return hitosMatch;
   });
   const sc = $("searchCount");
@@ -2459,7 +2473,7 @@ function renderDashboard() {
   const base = dashboardBaseTemas();
   const temas = dashboardFilteredTemas();
   const today = fmtDate(new Date());
-  const allHitos = temas.flatMap((t) => t.hitos.map((h) => ({ ...h, temaId: t.id, temaNombre: t.nombre })));
+  const allHitos = temas.flatMap((t) => hitosDe(t).map((h) => ({ ...h, temaId: t.id, temaNombre: t.nombre })));
 
   els.dashTagChips.innerHTML = dashFiltros.etiquetas.map((nombre) => {
     const { bg, text } = resolveTagColor(tagColorMap().get(nombre) || nombre);
@@ -2473,7 +2487,7 @@ function renderDashboard() {
     ? `filtrando por: ${dashFiltros.etiquetas.join(", ")}`
     : `de ${totalVisible} en total`;
 
-  const { activos, vencidosTemas, hitosVencidos, sinActividad, bloqueados, cerradosHoy, cerradosHistoricos, tiempoPromResolucion } =
+  const { activos, vencidosTemas, sinActividad, bloqueados, cerradosHoy, cerradosHistoricos, tiempoPromResolucion } =
     computeDashboardKpis(temas);
 
   // La foto historica y la flecha de avance son siempre sobre el tablero
@@ -2491,7 +2505,6 @@ function renderDashboard() {
   const kpis = [
     { label: "Temas activos",       val: activos,       tone: "" },
     { label: "Temas vencidos",      val: vencidosTemas, tone: vencidosTemas ? "down" : "", avance: avanza(vencidosTemas, "vencidosTemas") },
-    { label: "Hitos vencidos",      val: hitosVencidos, tone: hitosVencidos ? "down" : "", avance: avanza(hitosVencidos, "hitosVencidos") },
     { label: "Sin actividad 14d",   val: sinActividad,  tone: sinActividad ? "down" : "", avance: avanza(sinActividad, "sinActividad") },
     { label: "Bloqueados",          val: bloqueados,    tone: bloqueados ? "down" : "", avance: avanza(bloqueados, "bloqueados") },
     { label: "Cerrados hoy",        val: cerradosHoy,   tone: cerradosHoy ? "up" : "", sub: `Historico: ${cerradosHistoricos}` },
@@ -2527,10 +2540,10 @@ function renderDashboard() {
   renderTagsChart(base);
   renderTrendChart(temas);
 
-  // Semaforo (temas + hitos)
+  // Semaforo: solo vencimientos de temas (los hitos vencidos se avisan en
+  // "Requieren atencion" como "Revisar tarjeta X - Hito vencido").
   const activosTemas = temas.filter((t) => !esTemaFinalizado(t)).map((t) => ({ id: t.id, nombre: t.nombre, responsable: t.responsable, fechaLimite: t.fechaLimite, dias: daysUntil(t.fechaLimite), tipo: "Tema" }));
-  const activosHitos = allHitos.filter((h) => h.estado !== "Cerrado").map((h) => ({ id: h.temaId, nombre: `${h.temaId}: ${h.nombre}`, responsable: h.responsable, fechaLimite: h.fechaLimite, dias: daysUntil(h.fechaLimite), tipo: "Hito" }));
-  const semItems = [...activosTemas, ...activosHitos].filter((x) => x.dias <= 7).map((x) => ({
+  const semItems = activosTemas.filter((x) => x.dias <= 7).map((x) => ({
     ...x,
     level: x.dias < 0 ? "red" : x.dias <= 3 ? "orange" : "yellow",
     when: x.dias < 0 ? `Vencido ${Math.abs(x.dias)}d` : x.dias === 0 ? "Vence hoy" : `${x.dias}d`
@@ -2590,9 +2603,9 @@ function renderDashboard() {
   // Requieren atencion
   const atencion = [
     ...temas.filter((t) => !esTemaFinalizado(t) && daysUntil(t.fechaLimite) < 0).map((t) => ({ id: t.id, nombre: t.nombre, motivo: "Vencido", tone: "red", esHito: false })),
+    ...temasConHitoVencido(temas).map((t) => ({ id: t.id, nombre: `Revisar tarjeta ${t.nombre} - Hito vencido`, motivo: "Hito vencido", tone: "red", esHito: true })),
     ...temas.filter((t) => t.estado === "Bloqueado").map((t) => ({ id: t.id, nombre: t.nombre, motivo: "Bloqueado", tone: "orange", esHito: false })),
     ...temas.filter((t) => !esTemaFinalizado(t) && daysBetween(t.ultimaActualizacion, today) > 14).map((t) => ({ id: t.id, nombre: t.nombre, motivo: "Sin actividad 14d", tone: "yellow", esHito: false })),
-    ...allHitos.filter((h) => h.estado !== "Cerrado" && daysUntil(h.fechaLimite) < 0).map((h) => ({ id: h.temaId, nombre: h.nombre, motivo: "Hito vencido", tone: "red", esHito: true })),
     ...allHitos.filter((h) => h.estado === "Bloqueado").map((h) => ({ id: h.temaId, nombre: h.nombre, motivo: "Hito bloqueado", tone: "orange", esHito: true }))
   ].slice(0, 8);
 
@@ -2824,8 +2837,8 @@ function renderAgenda() {
         <div class="col-resize-handle" data-resize-col title="Arrastrar para ensanchar"></div>
         <div class="kcards">
           ${items.map((t) => {
-            const totalH = t.hitos.length;
-            const doneH = t.hitos.filter((h) => h.estado === "Cerrado").length;
+            const totalH = hitosDe(t).length;
+            const doneH = hitosDe(t).filter((h) => h.estado === "Cerrado").length;
             const hitoBar = totalH > 0 ? `
               <div class="hito-progress-wrap">
                 <div class="hito-progress-bar"><div class="hito-progress-fill" style="width:${Math.round(doneH/totalH*100)}%"></div></div>
@@ -3271,6 +3284,7 @@ async function duplicarTema(tema) {
     fechaCierre: esTemaFinalizado(tema) ? fmtDate(new Date()) : "",
     descripcion: tema.descripcion || "",
     privado: tema.privado || false,
+    usaHitos: tema.usaHitos !== false,
     hitos: [], comentarios: [], documentos: [],
     historial: [{ event: `Tema creado (copia de ${tema.id})`, at: fmtDate(new Date()), by: activeUserName() }],
     ultimaActualizacion: fmtDate(new Date()),
@@ -3702,7 +3716,7 @@ function renderBoardMenuActividad() {
 // =========================================================
 function renderHitos() {
   const allHitos = state.temas.filter(isTemaVisible).flatMap((t) =>
-    t.hitos.map((h) => ({
+    hitosDe(t).map((h) => ({
       ...h,
       temaId: t.id,
       temaNombre: t.nombre,
@@ -3968,7 +3982,7 @@ function collectCalendarEvents() {
   const out = [];
   state.temas.filter(isTemaVisible).forEach((t) => {
     out.push({ id: t.id, nombre: t.nombre, fecha: t.fechaLimite, estado: t.estado });
-    t.hitos.forEach((h) => out.push({ id: t.id, nombre: `${t.id}: ${h.nombre}`, fecha: h.fechaLimite, estado: h.estado }));
+    hitosDe(t).forEach((h) => out.push({ id: t.id, nombre: `${t.id}: ${h.nombre}`, fecha: h.fechaLimite, estado: h.estado }));
   });
   return out;
 }
@@ -3994,7 +4008,7 @@ function collectExpedienteRefs() {
       if (!map.has(key)) map.set(key, { display: t.expediente, refs: [] });
       map.get(key).refs.push({ type: "tema", tema: t, estado: t.estado });
     }
-    (t.hitos || []).forEach((h) => {
+    hitosDe(t).forEach((h) => {
       if (h.expediente) {
         const key = normalizeExpNumero(h.expediente);
         if (!map.has(key)) map.set(key, { display: h.expediente, refs: [] });
@@ -4112,16 +4126,19 @@ function buildAlerts(temas) {
     if (daysBetween(t.ultimaActualizacion, today) > 14) {
       out.push({ ...base, tipo: "Sin actividad", tema: `${t.nombre} (sin actualizar)` });
     }
-    t.hitos.forEach((h) => {
-      if (h.estado === "Cerrado") return;
-      const hlvl = computeAlertLevel(h.fechaLimite);
-      if (hlvl.n < 2) return;
+    // Los vencimientos son por tema: un hito vencido no genera su propia
+    // alerta de vencimiento, sino UNA por tema pidiendo revisar la tarjeta
+    // (con la fecha del hito vencido mas antiguo, como referencia).
+    const vencidos = hitosDe(t).filter((h) => h.estado !== "Cerrado" && daysUntil(h.fechaLimite) < 0);
+    if (vencidos.length) {
+      const masViejo = vencidos.slice().sort((a, b) => (a.fechaLimite || "").localeCompare(b.fechaLimite || ""))[0];
+      const hlvl = computeAlertLevel(masViejo.fechaLimite);
       out.push({
-        temaId: t.id, temaPadre: t.nombre, responsable: h.responsable, expediente: t.expediente,
-        fechaLimite: h.fechaLimite, esHito: true, nivel: hlvl.n, nivelLabel: hlvl.label,
-        tipo: "Vencimiento hito", tema: h.nombre
+        temaId: t.id, temaPadre: t.nombre, responsable: t.responsable, expediente: t.expediente,
+        fechaLimite: masViejo.fechaLimite, esHito: true, nivel: hlvl.n, nivelLabel: hlvl.label,
+        tipo: "Hito vencido", tema: `Revisar tarjeta ${t.nombre} - Hito vencido`
       });
-    });
+    }
   });
   return out;
 }
@@ -4151,7 +4168,7 @@ function renderAlertas() {
 function renderReportes() {
   renderReportFiltersToggle();
   const temas = getReportTemas(state.reportFilters);
-  const allHitos = temas.flatMap((t) => t.hitos);
+  const allHitos = temas.flatMap(hitosDe);
   const hitosVencidos = allHitos.filter((h) => h.estado !== "Cerrado" && daysUntil(h.fechaLimite) < 0);
 
   const items = [
@@ -4405,7 +4422,7 @@ function openExpedienteDrawer(numero) {
   const ex = state.expedientes.find((e) => e.numero === numero);
   if (!ex) return;
   const temasRel = state.temas.filter((t) => t.expediente === ex.numero);
-  const hitos = temasRel.flatMap((t) => t.hitos.map((h) => ({ ...h, temaId: t.id })));
+  const hitos = temasRel.flatMap((t) => hitosDe(t).map((h) => ({ ...h, temaId: t.id })));
   const responsables = unique([ex.responsable, ...temasRel.map((t) => t.responsable), ...hitos.map((h) => h.responsable)]);
 
   els.drawerBody.innerHTML = `
@@ -5540,7 +5557,7 @@ function wireHitoEditPanel(tema, hito, panelWrap, refreshCallback) {
 // =========================================================
 // snapshot/restore: solo los campos que vive el tab "Tarea" (no hitos/documentos/
 // comentarios, que ya se persisten al toque y no participan de Cancelar).
-const TAREA_FIELDS = ["nombre", "solicitante", "prioridad", "responsable", "expediente", "gde", "fechaInicio", "fechaLimite", "descripcion", "privado", "estado"];
+const TAREA_FIELDS = ["nombre", "solicitante", "prioridad", "responsable", "expediente", "gde", "fechaInicio", "fechaLimite", "descripcion", "privado", "estado", "usaHitos"];
 
 function snapshotTareaFields(draft) {
   const snap = {};
@@ -5848,12 +5865,32 @@ function wireEtiquetasField(draft) {
 // propio wrapper (#taskHitosGanttWrap) para poder refrescarlo solo a el
 // despues de una mutacion de hitos, sin perder lo que este a medio
 // escribir en los campos generales (nombre/descripcion/etc, otro wrapper).
+// Interruptor "Este tema usa hitos" (038_temas_usa_hitos.sql): en modo
+// edicion se muestra arriba de la seccion; apagado oculta Hitos y Gantt.
+// Cambia draft.usaHitos al toque (se persiste con "Guardar cambios", y
+// "Cancelar" lo revierte via TAREA_FIELDS). Los hitos existentes no se borran.
+function usaHitosToggleHtml(draft, mode) {
+  if (mode !== "edit" || !puedeEditar()) return "";
+  const on = draft.usaHitos !== false;
+  const n = (draft.hitos || []).length;
+  return `
+    <label class="task-usa-hitos">
+      <input type="checkbox" id="taskUsaHitosChk" ${on ? "checked" : ""} />
+      <span>Este tema usa hitos</span>
+    </label>
+    ${!on && n ? `<p class="task-usa-hitos-note">Este tema tiene ${n} hito${n === 1 ? "" : "s"} guardado${n === 1 ? "" : "s"}: quedan ocultos, no se borran.</p>` : ""}`;
+}
+
 function buildHitosGanttSectionHtml(draft, mode) {
   const editable = mode === "edit";
+  if (draft.usaHitos === false) {
+    return usaHitosToggleHtml(draft, mode) || `<p class="task-usa-hitos-note">Este tema no usa hitos.</p>`;
+  }
   calcularCascadaHitos(draft.hitos);
   const totalH = draft.hitos.length;
   const doneH = draft.hitos.filter((h) => h.estado === "Cerrado").length;
   return `
+    ${usaHitosToggleHtml(draft, mode)}
     <div class="task-accordion open" data-accordion="hitos">
       ${accordionHeadHtml("hitos", "prioridad", "Hitos", totalH > 0 ? `${doneH}/${totalH}` : "")}
       <div class="task-accordion-body"><div class="task-accordion-body-inner">
@@ -5924,6 +5961,10 @@ function wireGanttZoom(draft) {
 }
 
 function wireHitosListButtons(draft, mode) {
+  document.getElementById("taskUsaHitosChk")?.addEventListener("change", (e) => {
+    draft.usaHitos = e.target.checked;
+    refreshTaskGeneralPane(draft, mode);
+  });
   const list = document.getElementById("taskHitosList");
   if (!list) return;
   list.querySelectorAll("[data-gde-open]").forEach((a) => {
@@ -6274,6 +6315,7 @@ function feedCommentEntryHtml(c, draft) {
         <div class="feed-entry-header">
           <strong>${escHtml(c.by)}</strong>
           <span class="feed-entry-date">${c.createdAt ? fmtDateTimeNice(c.createdAt) : fmtDateNice(c.at)}</span>
+          ${!isEditing && puedeEditarComentario(c) ? `<button type="button" class="feed-comment-edit-link" data-comment-edit-start="${c.id}" title="Editar comentario" aria-label="Editar comentario">${icon("lapiz", 12)} Editar</button>` : ""}
         </div>
         ${hito ? `<div class="feed-comment-tag">${icon("prioridad", 12)} ${escHtml(hito.nombre)}</div>` : ""}
         ${isEditing ? `
@@ -6287,8 +6329,7 @@ function feedCommentEntryHtml(c, draft) {
               </div>
             </div>
           </div>` : `
-          <div class="feed-comment-body">${c.text}</div>
-          ${puedeEditarComentario(c) ? `<button type="button" class="feed-comment-edit-link" data-comment-edit-start="${c.id}">Editar</button>` : ""}`}
+          <div class="feed-comment-body">${c.text}</div>`}
       </div>
     </div>`;
 }
@@ -7080,7 +7121,7 @@ async function openTemaForm(existing = null, defaultEstado = "Pendiente", opts =
     esArchivado: defaultCol ? defaultCol.esArchivado : false,
     expediente: "", gde: "",
     fechaInicio: fmtDate(new Date()), fechaLimite: fmtDate(new Date()),
-    descripcion: "", privado: false,
+    descripcion: "", privado: false, usaHitos: true,
     hitos: [], comentarios: [], documentos: [],
     historial: [{ event: "Tema creado", at: fmtDate(new Date()), by: activeUserName() }],
     ultimaActualizacion: fmtDate(new Date()),
@@ -7606,11 +7647,18 @@ function renderNotaGrupoPills() {
 // tarjeta abre el detalle como ventana emergente (wireNotaCards) -- ya
 // no hay botones de Editar/Eliminar en la grilla, esos viven adentro del
 // popup, igual que en una nota agrupada.
+// Un chip por tema vinculado (una nota puede tener varios, ver
+// 039_notas_varios_temas.sql). Los ids de temas que ya no existen se omiten.
+function notaTemaChipsHtml(n) {
+  return (n.temaIds || [])
+    .map((id) => state.temas.find((t) => t.id === id))
+    .filter(Boolean)
+    .map((t) => `<button type="button" class="nota-chip nota-chip-link" data-nota-open-tema="${escHtml(t.id)}">${icon("enlace", 11)} ${escHtml(t.nombre)}</button>`)
+    .join("");
+}
+
 function notaReadCardHtml(n) {
-  const tema = n.temaId ? state.temas.find((t) => t.id === n.temaId) : null;
-  const chips = [
-    tema ? `<button type="button" class="nota-chip nota-chip-link" data-nota-open-tema="${tema.id}">${icon("enlace", 11)} ${escHtml(tema.nombre)}</button>` : ""
-  ].join("");
+  const chips = notaTemaChipsHtml(n);
   return `
     <article class="nota-card" data-nota-id="${n.id}" ${puedeEditar() ? 'draggable="true"' : ""}>
       <div class="nota-card-titulo">${escHtml(n.titulo || "Sin titulo")}</div>
@@ -7831,7 +7879,7 @@ function openNotaDetailPopup(notaId, grupoId, originEl = null) {
   const nota = state.notas.find((n) => n.id === notaId);
   if (!nota) { if (grupoId) openNotaGroupPopup(grupoId); else els.modalForm.close(); return; }
   notaPopupDirty = false;
-  const tema = nota.temaId ? state.temas.find((t) => t.id === nota.temaId) : null;
+  const temaChips = notaTemaChipsHtml(nota);
   els.dynamicForm.innerHTML = `
     <div class="nota-popup-shell">
       <div class="nota-popup-head-row">
@@ -7840,7 +7888,7 @@ function openNotaDetailPopup(notaId, grupoId, originEl = null) {
       </div>
       <div class="nota-popup-scroll">
         <h3>${escHtml(nota.titulo || "Sin titulo")}</h3>
-        ${tema ? `<button type="button" class="nota-chip nota-chip-link" data-nota-open-tema="${tema.id}">${icon("enlace", 11)} ${escHtml(tema.nombre)}</button>` : ""}
+        ${temaChips ? `<div class="nota-card-chips">${temaChips}</div>` : ""}
         <div class="nota-popup-body nota-rich-preview">${nota.contenido || ""}</div>
         <div class="nota-card-meta">${nota.autor ? escHtml(nota.autor) + " · " : ""}${fmtDateTimeNice(nota.updatedAt)}</div>
       </div>
@@ -7899,11 +7947,18 @@ function openNotaDetailEditForm(notaId, grupoId, originEl = null) {
             ${grupos.map((g) => `<option value="${g.id}" ${grupoActual === g.id ? "selected" : ""}>${escHtml(g.nombre)}</option>`).join("")}
             <option value="__nuevo__">+ Nuevo grupo…</option>
           </select>
-          <select id="notaPopupEditTema">
-            <option value="">Sin tema vinculado</option>
-            ${temasOrdenados.map((t) => `<option value="${escHtml(t.id)}" ${existing?.temaId === t.id ? "selected" : ""}>${escHtml(t.nombre)}</option>`).join("")}
-          </select>
         </div>
+        <details class="nota-temas-picker" id="notaPopupEditTemas">
+          <summary><span id="notaPopupEditTemasLabel"></span></summary>
+          ${temasOrdenados.length > 8 ? `<input type="search" class="nota-temas-search" id="notaPopupEditTemasSearch" placeholder="Buscar tema" aria-label="Buscar tema" />` : ""}
+          <div class="nota-temas-list">
+            ${temasOrdenados.map((t) => `
+              <label class="nota-temas-opt" data-nombre="${escHtml(msNorm(t.nombre))}">
+                <input type="checkbox" value="${escHtml(t.id)}" ${(existing?.temaIds || []).includes(t.id) ? "checked" : ""} />
+                <span>${escHtml(t.nombre)}</span>
+              </label>`).join("") || `<p class="nota-temas-empty">No hay temas en esta pizarra.</p>`}
+          </div>
+        </details>
         <div class="task-feed-quill-wrap"><div id="notaPopupEditQuill"></div></div>
       </div>
       <div class="btn-group">
@@ -7950,7 +8005,22 @@ function openNotaDetailEditForm(notaId, grupoId, originEl = null) {
   // el usuario haya tocado nada).
   function marcarDirty() { notaPopupDirty = true; }
   document.getElementById("notaPopupEditTitulo").addEventListener("input", marcarDirty);
-  document.getElementById("notaPopupEditTema").addEventListener("change", marcarDirty);
+  const temasPicker = document.getElementById("notaPopupEditTemas");
+  const temasElegidos = () => [...temasPicker.querySelectorAll('input[type="checkbox"]:checked')].map((c) => c.value);
+  const actualizarLabelTemas = () => {
+    const ids = temasElegidos();
+    const nombres = ids.map((id) => state.temas.find((t) => t.id === id)?.nombre).filter(Boolean);
+    document.getElementById("notaPopupEditTemasLabel").textContent =
+      !ids.length ? "Sin temas vinculados" : ids.length === 1 ? `Tema: ${nombres[0] || ids[0]}` : `${ids.length} temas vinculados`;
+  };
+  actualizarLabelTemas();
+  temasPicker.addEventListener("change", (e) => {
+    if (e.target.matches('input[type="checkbox"]')) { actualizarLabelTemas(); marcarDirty(); }
+  });
+  document.getElementById("notaPopupEditTemasSearch")?.addEventListener("input", (e) => {
+    const q = msNorm(e.target.value.trim());
+    temasPicker.querySelectorAll(".nota-temas-opt").forEach((opt) => { opt.hidden = Boolean(q) && !opt.dataset.nombre.includes(q); });
+  });
   notaPopupQuillInstance.on("text-change", marcarDirty);
 
   document.getElementById("notaPopupEditCloseBtn").addEventListener("click", closeNotaPopupOrWarn);
@@ -7962,7 +8032,7 @@ function openNotaDetailEditForm(notaId, grupoId, originEl = null) {
   document.getElementById("notaPopupSaveBtn").addEventListener("click", async () => {
     const titulo = document.getElementById("notaPopupEditTitulo").value.trim();
     const nuevoGrupoId = document.getElementById("notaPopupEditGrupo").value || null;
-    const temaId = document.getElementById("notaPopupEditTema").value || null;
+    const temaIds = temasElegidos();
     const html = notaPopupQuillInstance.root.innerHTML;
     const plain = notaPopupQuillInstance.getText().trim();
     if (!titulo && !plain) { showToast("La nota necesita un titulo o contenido."); return; }
@@ -7972,8 +8042,8 @@ function openNotaDetailEditForm(notaId, grupoId, originEl = null) {
     const cambioDeGrupo = nuevoGrupoId && nuevoGrupoId !== (existing?.grupoId || null);
     const orden = cambioDeGrupo ? nextOrdenEnGrupo(nuevoGrupoId) : undefined;
     const ok = await withBusy(async () => {
-      if (existing) await dataApi.updateNota(notaId, titulo, html, { grupoId: nuevoGrupoId, temaId, orden });
-      else await dataApi.createNota(titulo, html, { grupoId: nuevoGrupoId, temaId, orden: orden ?? null });
+      if (existing) await dataApi.updateNota(notaId, titulo, html, { grupoId: nuevoGrupoId, temaIds, orden });
+      else await dataApi.createNota(titulo, html, { grupoId: nuevoGrupoId, temaIds, orden: orden ?? null });
       await reloadState();
     });
     if (!ok) return;
@@ -8015,8 +8085,8 @@ async function mergeNotasEnGrupo(sourceId, targetId, targetEl) {
   // final, asi que llamarla dos veces daria el mismo valor para ambas.
   let siguienteOrden = nextOrdenEnGrupo(grupoId);
   const ok = await withBusy(async () => {
-    if (source.grupoId !== grupoId) await dataApi.updateNota(source.id, source.titulo, source.contenido, { grupoId, temaId: source.temaId, orden: siguienteOrden++ });
-    if (target.grupoId !== grupoId) await dataApi.updateNota(target.id, target.titulo, target.contenido, { grupoId, temaId: target.temaId, orden: siguienteOrden++ });
+    if (source.grupoId !== grupoId) await dataApi.updateNota(source.id, source.titulo, source.contenido, { grupoId, temaIds: source.temaIds, orden: siguienteOrden++ });
+    if (target.grupoId !== grupoId) await dataApi.updateNota(target.id, target.titulo, target.contenido, { grupoId, temaIds: target.temaIds, orden: siguienteOrden++ });
     await reloadState();
   });
   if (ok) showToast(`Notas agrupadas en "${grupoNombre}"`);
@@ -8031,7 +8101,7 @@ async function addNotaToGrupo(notaId, grupoId, targetEl) {
   targetEl?.classList.add("nota-merge-pop");
   await new Promise((resolve) => setTimeout(resolve, 220));
   const ok = await withBusy(async () => {
-    await dataApi.updateNota(nota.id, nota.titulo, nota.contenido, { grupoId, temaId: nota.temaId, orden: nextOrdenEnGrupo(grupoId) });
+    await dataApi.updateNota(nota.id, nota.titulo, nota.contenido, { grupoId, temaIds: nota.temaIds, orden: nextOrdenEnGrupo(grupoId) });
     await reloadState();
   });
   if (ok) showToast("Nota agregada al grupo");
@@ -8045,7 +8115,7 @@ async function removeNotaFromGrupo(notaId, grupoId) {
   const nota = state.notas.find((n) => n.id === notaId);
   if (!nota) return;
   const ok = await withBusy(async () => {
-    await dataApi.updateNota(nota.id, nota.titulo, nota.contenido, { grupoId: null, temaId: nota.temaId });
+    await dataApi.updateNota(nota.id, nota.titulo, nota.contenido, { grupoId: null, temaIds: nota.temaIds });
     await reloadState();
   });
   if (!ok) return;
@@ -8140,8 +8210,8 @@ function respMatchesName(respStr, fullName) {
 
 function getRespStats(fullName) {
   const temas = state.temas.filter((t) => respMatchesName(t.responsable, fullName));
-  const hitosAsignados = state.temas.flatMap((t) => t.hitos).filter((h) => respMatchesName(h.responsable, fullName));
-  const temasConHito = unique(state.temas.filter((t) => t.hitos.some((h) => respMatchesName(h.responsable, fullName))).map((t) => t.id));
+  const hitosAsignados = state.temas.flatMap(hitosDe).filter((h) => respMatchesName(h.responsable, fullName));
+  const temasConHito = unique(state.temas.filter((t) => hitosDe(t).some((h) => respMatchesName(h.responsable, fullName))).map((t) => t.id));
   return { temas: temas.length, hitos: hitosAsignados.length, temasConHito: temasConHito.length };
 }
 
@@ -8338,7 +8408,7 @@ function buildReporteRows(temas, secciones) {
       });
     }
     if (sec.hitos) {
-      t.hitos.forEach((h) => {
+      hitosDe(t).forEach((h) => {
         let dependencia = "";
         if (h.predecesorId) {
           const pred = hitoPorId(t.hitos, h.predecesorId);

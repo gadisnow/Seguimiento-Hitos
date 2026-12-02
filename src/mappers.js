@@ -43,6 +43,8 @@ export function temaFromRow(r, columnaById = {}) {
     ultimaActualizacion: toDateStr(r.ultima_actualizacion),
     descripcion: r.descripcion || "",
     privado: !!r.privado,
+    // false = el tema no se desglosa en hitos (ver 038_temas_usa_hitos.sql)
+    usaHitos: r.usa_hitos !== false,
     creadoPor: r.creado_por || null,
     cerradoPor: r.cerrado_por || "",
     orden: r.orden,
@@ -72,6 +74,7 @@ export function temaToRow(ui) {
     ultima_actualizacion: orNull(ui.ultimaActualizacion),
     descripcion: orNull(ui.descripcion),
     privado: !!ui.privado,
+    usa_hitos: ui.usaHitos !== false,
     cerrado_por: orNull(ui.cerradoPor),
     orden: ui.orden ?? null
   };
@@ -276,7 +279,9 @@ export function notaFromRow(r) {
     titulo: r.titulo || "",
     contenido: r.contenido || "",
     grupoId: r.grupo_id || null,
-    temaId: r.tema_id || null,
+    // Varios temas por nota (039_notas_varios_temas.sql); tema_id es el
+    // campo viejo de un solo tema, se usa solo si el array viene vacio.
+    temaIds: Array.isArray(r.tema_ids) && r.tema_ids.length ? r.tema_ids : (r.tema_id ? [r.tema_id] : []),
     orden: r.orden,
     userId: r.user_id || null,
     autor: r.autor_nombre || "",

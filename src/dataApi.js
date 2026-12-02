@@ -296,13 +296,13 @@ export async function deleteComentario(id) {
 // =====================================================================
 // Notas (ver supabase/migrations/034 y 035) -- bloc de notas libres por
 // pizarra, no atadas a un tema/hito puntual (aunque opcionalmente se
-// pueden vincular a un tema puntual, ver temaId). A diferencia de
+// pueden vincular a uno o varios temas, ver temaIds). A diferencia de
 // comentarios, cualquier colaborador con permiso de edicion puede
 // editar/borrar CUALQUIER nota del tablero (RLS can_edit_board, no
 // restringido al autor). grupoId agrupa tipo carpeta (ver notas_grupos
 // mas abajo) -- una nota pertenece a un grupo o ninguno.
 // =====================================================================
-export async function createNota(titulo, contenidoHtml, { grupoId = null, temaId = null, orden = null } = {}) {
+export async function createNota(titulo, contenidoHtml, { grupoId = null, temaIds = [], orden = null } = {}) {
   const id = crypto.randomUUID();
   const userId = currentUserId();
   const autorNombre = currentUserName();
@@ -314,25 +314,27 @@ export async function createNota(titulo, contenidoHtml, { grupoId = null, temaId
     titulo: tituloLimpio,
     contenido: contenidoLimpio,
     grupo_id: grupoId,
-    tema_id: temaId,
+    tema_ids: temaIds,
+    tema_id: temaIds[0] || null,
     orden,
     user_id: userId,
     autor_nombre: autorNombre
   }));
   const now = new Date().toISOString();
-  return { id, titulo: tituloLimpio, contenido: contenidoLimpio, grupoId, temaId, orden, userId, autor: autorNombre, createdAt: now, updatedAt: now };
+  return { id, titulo: tituloLimpio, contenido: contenidoLimpio, grupoId, temaIds, orden, userId, autor: autorNombre, createdAt: now, updatedAt: now };
 }
 
 // orden: undefined = no tocar (default, para cuando solo cambia titulo/
 // contenido/tema); se pasa un numero explicito cuando la nota entra a un
 // grupo distinto del que tenia y hay que mandarla al final (ver
 // nextOrdenEnGrupo en app.js).
-export async function updateNota(id, titulo, contenidoHtml, { grupoId = null, temaId = null, orden } = {}) {
+export async function updateNota(id, titulo, contenidoHtml, { grupoId = null, temaIds = [], orden } = {}) {
   const patch = {
     titulo: (titulo || "").trim(),
     contenido: DOMPurify.sanitize(contenidoHtml),
     grupo_id: grupoId,
-    tema_id: temaId,
+    tema_ids: temaIds,
+    tema_id: temaIds[0] || null,
     updated_at: new Date().toISOString()
   };
   if (orden !== undefined) patch.orden = orden;
