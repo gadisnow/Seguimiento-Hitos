@@ -4331,8 +4331,9 @@ function ttEditarOpciones(td, t, col) {
   });
   td.classList.add("tt-editando");
   ttEditor = { cerrar: panel.cerrar };
-  // Responsables: se respeta el orden en que ya estaban cargados.
-  if (col.key === "responsable") elegidas = ttNombresResp(t);
+  // Responsables: se respeta el orden en que ya estaban cargados. Sin
+  // repetidos: si no, abrir y cerrar la lista contaria como un cambio.
+  if (col.key === "responsable") elegidas = unique(ttNombresResp(t));
 
   panel.el.querySelectorAll(".tt-op").forEach((b) => b.addEventListener("click", () => {
     const { valor } = ops[Number(b.dataset.i)];
