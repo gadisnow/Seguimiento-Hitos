@@ -7,9 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 120'%3E%3Crect width='120' height='120' rx='28' fill='%2318181B'/%3E%3Crect x='26' y='30' width='58' height='34' rx='10' fill='%23fff' opacity='.45'/%3E%3Crect x='38' y='56' width='58' height='34' rx='10' fill='%232563EB'/%3E%3C/svg%3E" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chartjs-chart-treemap@4.2.0/dist/chartjs-chart-treemap.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500&family=Montserrat:wght@600;700&family=IBM+Plex+Sans:wght@400;600&family=IBM+Plex+Mono&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -122,102 +120,60 @@
     </nav>
 
     <main class="main">
-      <!-- =================== DASHBOARD =================== -->
+      <!-- =================== DASHBOARD (tablero de control de gestion) =================== -->
       <section class="view active" id="view-dashboard">
-        <div class="filter-pills filter-bar">
-          <span class="fb-label">Filtros</span>
-          <select id="dashFResponsable" class="pill"><option value="">Responsable</option></select>
-          <select id="dashFEstado" class="pill"><option value="">Estado</option></select>
-          <select id="dashFPrioridad" class="pill"><option value="">Prioridad</option></select>
-          <div class="fb-tagchips" id="dashTagChips"></div>
-          <button type="button" class="pill ghost" id="dashClearFilters">Limpiar filtros</button>
-          <span class="fb-count"><strong id="dashCount">0</strong> temas · <span id="dashCountSub"></span></span>
-        </div>
-
-        <div class="kpi-row" id="kpiRow"></div>
-
-        <div class="grid-2-1">
-          <article class="card">
-            <div class="card-head">
-              <h3>Temas por responsable</h3>
-              <a class="link" href="#" data-link="agenda">Ver detalle</a>
+        <div class="dg">
+          <header class="dg-head">
+            <div>
+              <span class="dg-lbl" id="dgPizarra"></span>
+              <h1>Tablero de control de gestión</h1>
+              <p class="dg-sub" id="dgCorte"></p>
             </div>
-            <div class="donut-wrap">
-              <canvas id="donutResp"></canvas>
-              <div class="donut-center"><strong id="donutRespTotal">0</strong><small>Total</small></div>
+            <div class="dg-btns">
+              <button type="button" class="dg-btn" id="dgTema">Modo oscuro</button>
+              <button type="button" class="dg-btn dg-btn-pri" id="dgInforme">Descargar informe</button>
             </div>
-            <ul class="legend" id="legendResp"></ul>
-          </article>
+          </header>
 
-          <article class="card">
-            <div class="card-head">
-              <h3>Temas por estado</h3>
-              <a class="link" href="#" data-link="agenda">Ver detalle</a>
-            </div>
-            <div class="donut-wrap">
-              <canvas id="donutEstado"></canvas>
-              <div class="donut-center"><strong id="donutEstadoTotal">0</strong><small>Total</small></div>
-            </div>
-            <ul class="legend" id="legendEstado"></ul>
-          </article>
+          <div class="dg-card dg-filtros">
+            <!-- "Programa" lista las etiquetas de los temas. -->
+            <div class="dg-campo"><span class="dg-lbl">Programa</span><select id="dashFPrograma" class="pill" data-vacio="Todos"><option value="">Programa</option></select></div>
+            <div class="dg-campo"><span class="dg-lbl">Responsable</span><select id="dashFResponsable" class="pill" data-vacio="Todos"><option value="">Responsable</option></select></div>
+            <div class="dg-campo"><span class="dg-lbl">Estado</span><select id="dashFEstado" class="pill" data-vacio="Todos"><option value="">Estado</option></select></div>
+            <div class="dg-campo"><span class="dg-lbl">Prioridad</span><select id="dashFPrioridad" class="pill" data-vacio="Todos"><option value="">Prioridad</option></select></div>
+            <div class="dg-cuenta"><span id="dgCuenta" role="status"></span><button type="button" class="dg-btn dg-btn-chico" id="dashClearFilters">Limpiar</button></div>
+          </div>
 
-          <article class="card">
-            <div class="card-head">
-              <h3>Temas por prioridad</h3>
-            </div>
-            <div class="donut-wrap">
-              <canvas id="donutPrioridad"></canvas>
-              <div class="donut-center"><strong id="donutPrioridadTotal">0</strong><small>Total</small></div>
-            </div>
-            <ul class="legend" id="legendPrioridad"></ul>
-          </article>
-        </div>
+          <div class="dg-kpis" id="dgKpis"></div>
 
-        <div class="grid-2-1">
-          <article class="card span-2 chart-card">
-            <div class="card-head">
-              <h3>Temas por etiqueta</h3>
-            </div>
-            <div class="tags-chart-wrap"><canvas id="tagsChart"></canvas></div>
-            <p class="hint">Clic en un bloque para filtrar el resto del dashboard por esa etiqueta. Ctrl/Cmd + clic para combinar más de una.</p>
-          </article>
+          <div class="dg-fila">
+            <article class="dg-card" style="--p:1"><h2>Estado de gestión de los temas activos</h2><div id="dgEstado"></div></article>
+            <article class="dg-card" style="--p:1.15"><h2>Temas por responsable</h2><div id="dgResponsables"></div></article>
+            <article class="dg-card" style="--p:1.15"><h2>Temas por etiqueta</h2><div id="dgEtiquetas"></div></article>
+          </div>
 
-          <article class="card">
-            <div class="card-head">
-              <h3>Proximos vencimientos</h3>
-              <a class="link" href="#" data-link="agenda">Ver todos</a>
-            </div>
-            <div class="semaforo" id="semaforoList"></div>
-          </article>
-        </div>
+          <div class="dg-fila">
+            <article class="dg-card" style="--p:1.06"><h2>Antigüedad de los temas activos</h2><div id="dgAntiguedad"></div></article>
+            <article class="dg-card" style="--p:1"><h2>Ingresos y cierres · últimas 8 semanas</h2><div id="dgSemanas"></div></article>
+            <article class="dg-card" style="--p:1.46">
+              <h2>Seguimiento de hitos</h2>
+              <div class="dg-hitos"><div id="dgHitos"></div><div><h3>Avance de hitos por tema</h3><div id="dgAvance"></div></div></div>
+            </article>
+          </div>
 
-        <div class="grid-2-1">
-          <article class="card span-2">
-            <div class="card-head">
-              <h3>Tendencia de cierres (últimas 8 semanas)</h3>
-            </div>
-            <div style="height:200px"><canvas id="trendChart"></canvas></div>
-          </article>
+          <div class="dg-fila">
+            <article class="dg-card" style="--p:1.3">
+              <div class="dg-titulo"><h2>Temas que requieren atención</h2><button type="button" class="dg-btn dg-btn-pri" id="dgExcel">Exportar a Excel</button></div>
+              <div id="dgAtencion"></div>
+            </article>
+            <article class="dg-card" style="--p:1.06"><h2>Actividad reciente</h2><div id="dgActividad"></div></article>
+            <article class="dg-card" style="--p:1.5">
+              <h2>Resumen ejecutivo de gestión</h2>
+              <div class="dg-resumen"><div id="dgResumen"></div><div class="dg-acciones"><h3>Acciones sugeridas</h3><ul id="dgAcciones"></ul></div></div>
+            </article>
+          </div>
 
-          <article class="card">
-            <div class="card-head"><h3>Alertas activas</h3><a class="link" href="#" data-link="alertas">Ver todas</a></div>
-            <div class="alert-list" id="alertList"></div>
-          </article>
-        </div>
-
-        <div class="grid-2-1">
-          <article class="card span-2">
-            <div class="card-head">
-              <h3>Actividad reciente</h3>
-              <a class="link" href="#" data-link="agenda">Ver todas</a>
-            </div>
-            <div class="activity-feed" id="activityFeed"></div>
-          </article>
-
-          <article class="card">
-            <div class="card-head"><h3>Requieren atencion</h3></div>
-            <div class="atencion-list" id="atencionList"></div>
-          </article>
+          <p class="dg-card dg-nota"><b>Nota metodológica.</b> <span id="dgNota"></span></p>
         </div>
       </section>
 
