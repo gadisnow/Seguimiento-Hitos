@@ -128,21 +128,11 @@ function getEtiquetasRegistro() {
 }
 
 const tableSortState = {
-  tableHitos:       { key: "fechaLimite", dir: 1 },
   tableExpedientes: { key: "numero", dir: 1 },
   tableAlertas:     { key: "nivel", dir: -1 }
 };
 
 const tableSortGetters = {
-  tableHitos: {
-    id: (x) => x.id || "",
-    nombre: (x) => x.nombre || "",
-    tema: (x) => x.temaNombre || "",
-    responsable: (x) => x.responsable || "",
-    estado: (x) => x.estado || "",
-    fechaInicio: (x) => x.fechaInicio || "",
-    fechaLimite: (x) => x.fechaLimite || ""
-  },
   tableExpedientes: {
     numero: (x) => x.numero || "",
     gde: (x) => x.gde || "",
@@ -191,6 +181,38 @@ function updateSortHeaders() {
     th.setAttribute("aria-sort", activo ? (cfg.dir === 1 ? "ascending" : "descending") : "none");
   });
 }
+
+// ---------------- Pestaña "Tabla" (ver renderTabla) ----------------
+// tipo: como se edita la celda (texto | area | fecha | lista | multi); sin
+// tipo, la columna es calculada y no se edita. "comentario" abre el panel de
+// actividad del tema.
+const TT_COL_NOMBRE = { key: "nombre", label: "Tema", tipo: "texto" };
+const TT_COLUMNAS = [
+  { key: "descripcion", label: "Descripción",       ancho: 260, tipo: "area" },
+  { key: "estado",      label: "Estado",            ancho: 140, tipo: "lista" },
+  { key: "etiquetas",   label: "Etiquetas",         ancho: 210, tipo: "multi" },
+  { key: "responsable", label: "Responsables",      ancho: 190, tipo: "multi" },
+  { key: "solicitante", label: "Solicitante",       ancho: 160, tipo: "texto" },
+  { key: "prioridad",   label: "Prioridad",         ancho: 110, tipo: "lista" },
+  { key: "provincia",   label: "Provincia",         ancho: 140, tipo: "lista" },
+  { key: "municipio",   label: "Municipio",         ancho: 140, tipo: "texto" },
+  { key: "expediente",  label: "Expediente",        ancho: 280, tipo: "texto" },
+  { key: "fechaInicio", label: "Inicio",            ancho: 128, tipo: "fecha" },
+  { key: "fechaLimite", label: "Vencimiento",       ancho: 128, tipo: "fecha" },
+  { key: "dias",        label: "Días restantes",    ancho: 128 },
+  { key: "avance",      label: "Avance de hitos",   ancho: 140 },
+  { key: "documentos",  label: "Documentos",        ancho: 118 },
+  { key: "comentario",  label: "Último comentario", ancho: 270, tipo: "comentario" }
+];
+const TT_PROVINCIAS = ["Buenos Aires", "CABA", "Catamarca", "Chaco", "Chubut", "Córdoba", "Corrientes", "Entre Ríos", "Formosa", "Jujuy", "La Pampa", "La Rioja", "Mendoza", "Misiones", "Neuquén", "Río Negro", "Salta", "San Juan", "San Luis", "Santa Cruz", "Santa Fe", "Santiago del Estero", "Tierra del Fuego", "Tucumán"];
+let ttCfg = null;               // preferencias del usuario (ver ttConfig)
+let ttOrden = { key: null, dir: 1 };
+let ttEditor = null;            // celda en edicion: { cerrar(guardar) }
+let ttPanelCerrar = null;       // panel flotante abierto
+let ttRenderPendiente = false;
+let ttEnVuelo = [];             // cambios pintados que todavia se estan guardando
+let ttGuardadoTimer = null;
+let ttCreando = false;
 
 // ---------------- Tablas (manual de marca v3.2, seccion 09) ----------------
 // Se engancha una vez sobre cada .data-table y se reaplica sola cada vez que
@@ -354,6 +376,12 @@ async function reloadState(pizarraId) {
   // Vencimiento = ultimo hito (ver fechaLimiteDesdeHitos); cubre tambien
   // datos guardados antes de esta regla.
   data.temas.forEach((t) => { const f = fechaLimiteDesdeHitos(t); if (f) t.fechaLimite = f; });
+  // Celdas de la Tabla que se estan guardando: estos datos pueden ser de un
+  // instante antes (ver ttGuardar).
+  ttEnVuelo.filter((v) => v.pizarraId === data.pizarraId).forEach(({ id, cambios }) => {
+    const t = data.temas.find((x) => x.id === id);
+    if (t) Object.assign(t, cambios);
+  });
   state.temas = data.temas;
   state.expedientes = data.expedientes;
   state.responsables = data.responsables;
@@ -422,13 +450,16 @@ function teardownBoardRealtimeSubscription() {
   pendingRemoteRefresh = false;
 }
 
+function hayModalAbierto() {
+  return Boolean((els.modalTask && els.modalTask.open) || (els.modalForm && els.modalForm.open));
+}
+
 // Debounced: varios cambios seguidos (ej. reordenar 5 columnas) disparan
 // un solo refetch, no uno por evento.
 function onRemoteBoardChange() {
   clearTimeout(remoteChangeTimer);
   remoteChangeTimer = setTimeout(() => {
-    const modalAbierto = Boolean((els.modalTask && els.modalTask.open) || (els.modalForm && els.modalForm.open));
-    if (modalAbierto) {
+    if (hayModalAbierto()) {
       if (!pendingRemoteRefresh) showToast("Hay cambios nuevos de otro usuario. Se van a mostrar cuando cierres esta ventana.");
       pendingRemoteRefresh = true;
       return;
@@ -665,7 +696,6 @@ const els = {
   alertList:          $("alertList"),
   atencionList:       $("atencionList"),
   agendaKanban:       $("agendaKanban"),
-  tableHitos:         $("tableHitos"),
   tableExpedientes:   $("tableExpedientes"),
   notasGrid:          $("notasGrid"),
   notaGrupoPills:     $("notaGrupoPills"),
@@ -702,12 +732,25 @@ const els = {
   fPrioridad:         $("fPrioridad"),
   fEtiqueta:          $("fEtiqueta"),
   btnMisTemas:        $("btnMisTemas"),
-  fHResponsable:      $("fHResponsable"),
-  fHEstado:           $("fHEstado"),
-  fHPrioridad:        $("fHPrioridad"),
-  fHEtiqueta:         $("fHEtiqueta"),
-  btnMisHitos:        $("btnMisHitos"),
-  clearHitosFilters:  $("clearHitosFilters"),
+  fTResponsable:      $("fTResponsable"),
+  fTEstado:           $("fTEstado"),
+  fTPrioridad:        $("fTPrioridad"),
+  fTEtiqueta:         $("fTEtiqueta"),
+  btnMisTemasTabla:   $("btnMisTemasTabla"),
+  clearTablaFilters:  $("clearTablaFilters"),
+  ttWrap:             $("ttWrap"),
+  ttTabla:            $("ttTabla"),
+  ttCols:             $("ttCols"),
+  ttHead:             $("ttHead"),
+  ttBody:             $("ttBody"),
+  ttPieFila:          $("ttPieFila"),
+  ttPieResto:         $("ttPieResto"),
+  ttNuevo:            $("ttNuevo"),
+  ttCuenta:           $("ttCuenta"),
+  ttGuardado:         $("ttGuardado"),
+  ttAgruparBtn:       $("ttAgruparBtn"),
+  ttColumnasBtn:      $("ttColumnasBtn"),
+  ttExportarBtn:      $("ttExportarBtn"),
   calGrid:            $("calGrid"),
   calTitle:           $("calTitle"),
   boardMenuBtn:       $("boardMenuBtn"),
@@ -766,7 +809,7 @@ let drawerHasUnsavedChanges = false;
 let currentDrawerTemaId = null;
 let respViewMode = "tarjetas";
 let showMisTemasOnly = false;
-let showMisHitosOnly = false;
+let showMisTemasTabla = false;
 // Filtros propios del Dashboard -- estado independiente de los de Agenda
 // (els.fResponsable/fEstado/fPrioridad/fEtiqueta), asi cambiar de pestana no
 // pisa lo que el usuario tenia elegido en cada vista.
@@ -1016,11 +1059,11 @@ function bindEvents() {
   });
 
   [els.fResponsable, els.fEstado, els.fPrioridad, els.fEtiqueta,
-   els.fHResponsable, els.fHEstado, els.fHPrioridad, els.fHEtiqueta,
+   els.fTResponsable, els.fTEstado, els.fTPrioridad, els.fTEtiqueta,
    els.dashFResponsable, els.dashFEstado, els.dashFPrioridad].forEach(enhanceMultiSelect);
   enhanceDataTables();
   // Punto de color por opcion: solo en el filtro de estados (manual v3.1).
-  [els.fEstado, els.fHEstado, els.dashFEstado].forEach((s) => (s.dataset.dots = "estado"));
+  [els.fEstado, els.fTEstado, els.dashFEstado].forEach((s) => (s.dataset.dots = "estado"));
 
   $("clearFilters").addEventListener("click", () => {
     [els.fResponsable, els.fEstado, els.fPrioridad, els.fEtiqueta].forEach(clearSel);
@@ -1049,20 +1092,20 @@ function bindEvents() {
     renderAll();
   });
 
-  els.clearHitosFilters.addEventListener("click", () => {
-    [els.fHResponsable, els.fHEstado, els.fHPrioridad, els.fHEtiqueta].forEach(clearSel);
-    showMisHitosOnly = false;
-    els.btnMisHitos.classList.remove("mis-temas-active");
-    renderAll();
+  const filtrosTabla = [els.fTResponsable, els.fTEstado, els.fTPrioridad, els.fTEtiqueta];
+  filtrosTabla.forEach((s) => s.addEventListener("change", renderTabla));
+  els.clearTablaFilters.addEventListener("click", () => {
+    filtrosTabla.forEach(clearSel);
+    showMisTemasTabla = false;
+    els.btnMisTemasTabla.classList.remove("mis-temas-active");
+    renderTabla();
   });
-
-  [els.fHResponsable, els.fHEstado, els.fHPrioridad, els.fHEtiqueta].forEach((s) => s.addEventListener("change", renderAll));
-
-  els.btnMisHitos.addEventListener("click", () => {
-    showMisHitosOnly = !showMisHitosOnly;
-    els.btnMisHitos.classList.toggle("mis-temas-active", showMisHitosOnly);
-    renderAll();
+  els.btnMisTemasTabla.addEventListener("click", () => {
+    showMisTemasTabla = !showMisTemasTabla;
+    els.btnMisTemasTabla.classList.toggle("mis-temas-active", showMisTemasTabla);
+    renderTabla();
   });
+  bindTabla();
 
   wireKanbanPanScroll();
 
@@ -1261,8 +1304,7 @@ function bindEvents() {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState !== "visible") return;
     if (!state.currentPizarraId) return;
-    const modalAbierto = Boolean((els.modalTask && els.modalTask.open) || (els.modalForm && els.modalForm.open));
-    if (modalAbierto) return;
+    if (hayModalAbierto()) return;
     ensureBoardRealtimeSubscription(state.currentPizarraId, true);
     reloadState(state.currentPizarraId);
   });
@@ -1281,9 +1323,9 @@ function showView(view) {
   document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
   const target = document.getElementById(`view-${view}`);
   if (target) target.classList.add("active");
-  document.querySelector(".main")?.classList.toggle("main-fill", view === "calendario");
+  document.querySelector(".main")?.classList.toggle("main-fill", view === "calendario" || view === "tabla");
   if (view === "agenda") renderAgenda();
-  if (view === "hitos") renderHitos();
+  if (view === "tabla") renderTabla();
   if (view === "calendario") renderCalendar();
   if (view === "notas") renderNotas();
   if (view === "responsables") renderResponsables();
@@ -1342,6 +1384,8 @@ function updateHeaderForRole() {
   if (btnNU) btnNU.style.display = esAdmin() ? "" : "none";
   const btnNT = $("btnNewTema");
   if (btnNT) btnNT.style.display = puedeEditar() ? "" : "none";
+  const btnNTT = $("btnNewTemaTabla");
+  if (btnNTT) btnNTT.style.display = puedeEditar() ? "" : "none";
   const btnNE = $("btnNewExpediente");
   if (btnNE) btnNE.style.display = puedeEditar() ? "" : "none";
   const btnNN = $("btnNewNota");
@@ -1823,10 +1867,11 @@ function fillFilterOptions() {
   );
   fillSelect(els.fEtiqueta, etiquetasActivas, "Etiquetas");
 
-  fillSelect(els.fHResponsable, unique(visibles.flatMap((t) => hitosDe(t).map((h) => h.responsable))), "Responsable");
-  fillSelect(els.fHEstado, STATES, "Estado");
-  fillSelect(els.fHPrioridad, ["Alta", "Media", "Baja"], "Prioridad");
-  fillSelect(els.fHEtiqueta, etiquetasActivas, "Etiquetas");
+  // Tabla: una opcion por persona (no por combinacion de responsables).
+  fillSelect(els.fTResponsable, unique(visibles.flatMap(ttNombresResp)).sort((a, b) => a.localeCompare(b, "es")), "Responsable");
+  fillSelect(els.fTEstado, state.columnas.slice().sort((a, b) => a.orden - b.orden).map((c) => c.nombre), "Estado");
+  fillSelect(els.fTPrioridad, ["Alta", "Media", "Baja"], "Prioridad");
+  fillSelect(els.fTEtiqueta, etiquetasActivas, "Etiquetas");
 
   fillSelect(els.dashFResponsable, unique(visibles.map((t) => t.responsable)), "Responsable");
   fillSelect(els.dashFEstado, state.columnas.slice().sort((a, b) => a.orden - b.orden).map((c) => c.nombre), "Estado");
@@ -1849,7 +1894,7 @@ function fillSelect(el, options, placeholder) {
 
 // ---------------- Filtros con multiseleccion ----------------
 // Menu desplegable multiseleccion segun el manual de marca v3.1 (seccion
-// 08). Los <select class="pill"> de filtros (Dashboard, Temas, Hitos) pasan
+// 08). Los <select class="pill"> de filtros (Dashboard, Temas, Tabla) pasan
 // a multiple y quedan ocultos: siguen siendo la fuente de verdad, cada
 // cambio marca sus <option> y dispara "change", asi los listeners de
 // siempre no cambian. Sin nada elegido = sin filtro; varias = cualquiera (OR).
@@ -2308,6 +2353,14 @@ function removeDashTagFilter(nombre) {
   renderDashboard();
 }
 
+// Buscador general (q ya en minusculas): datos del tema o de sus hitos.
+function temaCoincideBusqueda(t, q) {
+  if (!q) return true;
+  const blobTema = [t.id, t.nombre, t.expediente, t.responsable, t.solicitante, t.descripcion, t.estado].join(" ").toLowerCase();
+  if (blobTema.includes(q)) return true;
+  return hitosDe(t).some((h) => [h.nombre, h.responsable, h.descripcion || "", h.estado, h.expediente || ""].join(" ").toLowerCase().includes(q));
+}
+
 function getFilteredTemas() {
   const q = (els.globalSearch.value || "").trim().toLowerCase();
   const results = state.temas.filter((t) => {
@@ -2317,11 +2370,7 @@ function getFilteredTemas() {
     if (!matchSel(els.fEstado, t.estado)) return false;
     if (!matchSel(els.fPrioridad, t.prioridad)) return false;
     if (!matchSelAny(els.fEtiqueta, (t.etiquetas || []).map((e) => e.nombre))) return false;
-    if (!q) return true;
-    const blobTema = [t.id, t.nombre, t.expediente, t.responsable, t.solicitante, t.descripcion, t.estado].join(" ").toLowerCase();
-    if (blobTema.includes(q)) return true;
-    const hitosMatch = hitosDe(t).some((h) => [h.nombre, h.responsable, h.descripcion || "", h.estado, h.expediente || ""].join(" ").toLowerCase().includes(q));
-    return hitosMatch;
+    return temaCoincideBusqueda(t, q);
   });
   const sc = $("searchCount");
   if (sc) {
@@ -2385,7 +2434,7 @@ function renderAll() {
   fillFilterOptions();
   renderDashboard();
   renderAgenda();
-  renderHitos();
+  renderTabla();
   renderExpedientes();
   renderNotas();
   renderAlertas();
@@ -2577,7 +2626,7 @@ function renderDashboard() {
   // Semaforo: solo vencimientos de temas (los hitos vencidos se avisan en
   // "Requieren atencion" como "Revisar tarjeta X - Hito vencido").
   const activosTemas = temas.filter((t) => !esTemaFinalizado(t)).map((t) => ({ id: t.id, nombre: t.nombre, responsable: t.responsable, fechaLimite: t.fechaLimite, dias: daysUntil(t.fechaLimite), tipo: "Tema" }));
-  const semItems = activosTemas.filter((x) => x.dias <= 7).map((x) => ({
+  const semItems = activosTemas.filter((x) => x.fechaLimite && x.dias <= 7).map((x) => ({
     ...x,
     level: x.dias < 0 ? "red" : x.dias <= 3 ? "orange" : "yellow",
     when: x.dias < 0 ? `Vencido ${Math.abs(x.dias)}d` : x.dias === 0 ? "Vence hoy" : `${x.dias}d`
@@ -2904,6 +2953,20 @@ function renderAgenda() {
   bindKanban();
 }
 
+// Cierre del tema al cambiarlo de columna (tablero y Tabla).
+function extraPorCambioDeColumna(tema, columna) {
+  const eraFinal = esTemaFinalizado(tema);
+  const seraFinal = Boolean(columna.esFinal || columna.esArchivado);
+  if (seraFinal && !eraFinal) return { fecha_cierre: fmtDate(new Date()), cerrado_por: activeUserName() };
+  // Se revierte el cierre: la fecha de cierre se limpia para que los dias
+  // restantes vuelvan a contar contra hoy.
+  if (!seraFinal && eraFinal) return { fecha_cierre: null, cerrado_por: null };
+  // Si eraFinal && seraFinal (ej. Cerrado -> Archivados o viceversa),
+  // fecha_cierre/cerrado_por no se tocan: se preserva el cierre original,
+  // archivar no es "volver a cerrar".
+  return {};
+}
+
 function bindKanban() {
   let dragId = "";
   els.agendaKanban.querySelectorAll(".kcard").forEach((card) => {
@@ -2946,20 +3009,7 @@ function bindKanban() {
       const orderedIds = Array.from(col.querySelectorAll(".kcard")).map((c) => c.dataset.id);
       await withBusy(async () => {
         if (tema && tema.estado !== nuevoEstado && nuevaColumna) {
-          let extra = {};
-          const eraFinal = esTemaFinalizado(tema);
-          const seraFinal = Boolean(nuevaColumna.esFinal || nuevaColumna.esArchivado);
-          if (seraFinal && !eraFinal) {
-            extra = { fecha_cierre: fmtDate(new Date()), cerrado_por: activeUserName() };
-          } else if (!seraFinal && eraFinal) {
-            // Se revierte el cierre: la fecha de cierre se limpia para que
-            // los dias restantes vuelvan a contar contra hoy.
-            extra = { fecha_cierre: null, cerrado_por: null };
-          }
-          // Si eraFinal && seraFinal (ej. Cerrado -> Archivados o viceversa),
-          // fecha_cierre/cerrado_por no se tocan: se preserva el cierre
-          // original, archivar no es "volver a cerrar".
-          await dataApi.updateTemaColumna(id, nuevaColumna.id, extra);
+          await dataApi.updateTemaColumna(id, nuevaColumna.id, extraPorCambioDeColumna(tema, nuevaColumna));
           await dataApi.logActivity(id, `Cambio a ${nuevoEstado}`);
         }
         await dataApi.reorderTemas(orderedIds);
@@ -3069,6 +3119,8 @@ const ICONS = {
   adjunto: `<path d="M16.5 6.5l-7.8 7.8a3 3 0 1 0 4.24 4.24l7.4-7.4a5 5 0 1 0-7.07-7.07L5.5 11.83a7 7 0 1 0 9.9 9.9"/>`,
   reordenar: `<circle cx="9" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="6" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="9" cy="18" r="1.2" fill="currentColor" stroke="none"/><circle cx="15" cy="18" r="1.2" fill="currentColor" stroke="none"/>`,
   chevronAbajo: `<path d="M6 9l6 6 6-6"/>`,
+  chevronArriba: `<path d="M6 15l6-6 6 6"/>`,
+  abrir: `<path d="M13.5 4.5h6v6"/><path d="M19.5 4.5L11 13"/><path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/>`,
   chevronIzquierda: `<path d="M15 6l-6 6 6 6"/>`,
   flechaAvance: `<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>`,
   ajustes: `<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M21 12h-2.5M5.5 12H3M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8M18.4 18.4l-1.8-1.8M7.4 7.4L5.6 5.6"/>`,
@@ -3746,43 +3798,813 @@ function renderBoardMenuActividad() {
 }
 
 // =========================================================
-// HITOS (tabla global, todos los hitos de todos los temas)
+// TABLA (los mismos temas del tablero, como planilla editable)
 // =========================================================
-function renderHitos() {
-  const allHitos = state.temas.filter(isTemaVisible).flatMap((t) =>
-    hitosDe(t).map((h) => ({
-      ...h,
-      temaId: t.id,
-      temaNombre: t.nombre,
-      expediente: h.expediente || t.expediente,
-      temaPrioridad: t.prioridad,
-      temaEtiquetas: t.etiquetas || []
-    }))
-  );
-  const filtered = allHitos.filter((h) => {
-    if (showMisHitosOnly && !(h.responsable || "").includes(activeUserName())) return false;
-    if (!matchSel(els.fHResponsable, h.responsable)) return false;
-    if (!matchSel(els.fHEstado, h.estado)) return false;
-    if (!matchSel(els.fHPrioridad, h.temaPrioridad)) return false;
-    if (!matchSelAny(els.fHEtiqueta, h.temaEtiquetas.map((e) => e.nombre))) return false;
-    return true;
-  });
-  const rows = sortTableData(filtered, "tableHitos");
-  els.tableHitos.innerHTML = rows.length ? rows.map((h) => `
-    <tr class="clickable-row" data-tema="${h.temaId}" title="Clic para abrir el tema">
-      <td class="mono">${h.id}</td>
-      <td class="tb-wrap">${escHtml(h.nombre)}</td>
-      <td class="tb-wrap">${escHtml(h.temaNombre)}</td>
-      <td class="tb-wrap">${respDisplay(h.responsable)}</td>
-      <td>${badge(h.estado)}</td>
-      <td class="mono">${h.expediente || "-"}</td>
-      <td>${fmtDateNice(h.fechaInicio)}</td>
-      <td><span class="fecha-with-badge"><span>${fmtDateNice(h.fechaLimite)}</span>${diasRestantesBadge(h.fechaLimite, h.estado === "Cerrado" ? h.fechaCierre : null)}</span></td>
-    </tr>`).join("") : `<tr><td colspan="8">No hay hitos con estos filtros.</td></tr>`;
+// Una fila por tema. Lee y escribe los mismos datos que la pestaña Temas:
+// cada celda guarda solo su campo (dataApi.updateTemaCampos), asi dos
+// personas editando columnas distintas del mismo tema no se pisan.
+// - Editar: clic en la celda (o Enter/F2 con el foco puesto). Texto y fecha
+//   se editan en la celda; lo demas abre un panel anclado a ella. Guarda al
+//   salir o con Enter; Esc descarta.
+// - Mientras hay una celda en edicion no se redibuja la tabla (ttEditor):
+//   un cambio remoto queda pendiente hasta cerrarla.
+// - Las constantes y el estado (TT_*, tt*) estan arriba, antes de init().
 
-  els.tableHitos.querySelectorAll("[data-tema]").forEach((row) =>
-    row.addEventListener("click", () => openTemaFormById(row.dataset.tema, { activeTab: "general" }))
-  );
+// Preferencias visuales por usuario: orden y visibilidad de columnas, y
+// agrupacion. Una columna agregada mas adelante aparece al final.
+function ttConfig() {
+  const userId = activeUserId() || "anon";
+  if (ttCfg && ttCfg.userId === userId) return ttCfg;
+  let g = {};
+  try { g = JSON.parse(localStorage.getItem(`sgtemas_tabla_${userId}`)) || {}; } catch (e) { g = {}; }
+  const claves = TT_COLUMNAS.map((c) => c.key);
+  const orden = (Array.isArray(g.orden) ? g.orden : []).filter((k, i, a) => claves.includes(k) && a.indexOf(k) === i);
+  ttCfg = {
+    userId,
+    orden: [...orden, ...claves.filter((k) => !orden.includes(k))],
+    ocultas: (Array.isArray(g.ocultas) ? g.ocultas : []).filter((k) => claves.includes(k)),
+    grupo: ["estado", "responsable"].includes(g.grupo) ? g.grupo : ""
+  };
+  return ttCfg;
+}
+
+function ttGuardarConfig(cambios) {
+  const cfg = Object.assign(ttConfig(), cambios);
+  try {
+    localStorage.setItem(`sgtemas_tabla_${cfg.userId}`, JSON.stringify({ orden: cfg.orden, ocultas: cfg.ocultas, grupo: cfg.grupo }));
+  } catch (e) { /* sin lugar o bloqueado: la preferencia dura lo que dure la sesion */ }
+  renderTabla();
+}
+
+function ttColumna(key) { return key === "nombre" ? TT_COL_NOMBRE : TT_COLUMNAS.find((c) => c.key === key); }
+function ttColumnasVisibles() {
+  const cfg = ttConfig();
+  return cfg.orden.filter((k) => !cfg.ocultas.includes(k)).map(ttColumna);
+}
+
+function ttNombresResp(t) { return (t.responsable || "").split(",").map((s) => s.trim()).filter(Boolean); }
+
+function ttUltimoComentario(t) {
+  const cs = t.comentarios || [];
+  if (!cs.length) return null;
+  const c = cs.reduce((a, b) => ((b.createdAt || b.at || "") > (a.createdAt || a.at || "") ? b : a));
+  // El texto es HTML de Quill: DOMParser arma un documento inerte (no corre
+  // scripts ni pide imagenes) del que solo se toma el texto.
+  const doc = new DOMParser().parseFromString(String(c.text || "").replace(/<\/(p|li|h\d)>|<br\s*\/?>/gi, " $&"), "text/html");
+  const texto = (doc.body.textContent || "").replace(/\s+/g, " ").trim();
+  return { texto: texto || "(imagen adjunta)", autor: c.by || "", fecha: c.at };
+}
+
+function ttAvance(t) {
+  const hs = hitosDe(t);
+  return { hechos: hs.filter((h) => h.estado === "Cerrado").length, total: hs.length };
+}
+
+function ttDias(t) {
+  return t.fechaLimite ? diasRestantesInfo(t.fechaLimite, esTemaFinalizado(t) ? t.fechaCierre : null).dias : null;
+}
+
+// Valor para ordenar; null = vacio (siempre va al final, en los dos sentidos).
+function ttClave(t, key) {
+  switch (key) {
+    case "estado": return state.columnas.find((c) => c.id === t.columnaId)?.orden ?? null;
+    case "prioridad": return ["Alta", "Media", "Baja"].indexOf(t.prioridad || "Media");
+    case "etiquetas": return (t.etiquetas || []).map((e) => e.nombre).join(", ") || null;
+    case "dias": return ttDias(t);
+    case "avance": { const a = ttAvance(t); return a.total ? a.hechos / a.total : null; }
+    case "documentos": return (t.documentos || []).length;
+    case "comentario": {
+      const cs = (t.comentarios || []).map((c) => c.createdAt || c.at || "").sort();
+      return cs.length ? cs[cs.length - 1] : null;
+    }
+    default: return t[key] || null;
+  }
+}
+
+// Filtros propios de la pestaña + buscador general. Sin orden elegido, el
+// mismo del tablero: por columna y, dentro de cada una, el orden manual.
+function ttTemas() {
+  const q = (els.globalSearch.value || "").trim().toLowerCase();
+  const temas = state.temas.filter((t) => {
+    if (!isTemaVisible(t)) return false;
+    if (showMisTemasTabla && !(t.responsable || "").includes(activeUserName())) return false;
+    if (!matchSelAny(els.fTResponsable, ttNombresResp(t))) return false;
+    if (!matchSel(els.fTEstado, t.estado)) return false;
+    if (!matchSel(els.fTPrioridad, t.prioridad)) return false;
+    if (!matchSelAny(els.fTEtiqueta, (t.etiquetas || []).map((e) => e.nombre))) return false;
+    return temaCoincideBusqueda(t, q);
+  });
+  const { key, dir } = ttOrden;
+  const pos = new Map(temas.map((t, i) => [t, i]));
+  const base = (a, b) => (ttClave(a, "estado") ?? 1e9) - (ttClave(b, "estado") ?? 1e9) || pos.get(a) - pos.get(b);
+  if (!key) return temas.sort(base);
+  return temas.sort((a, b) => {
+    const x = ttClave(a, key), y = ttClave(b, key);
+    if (x === null || y === null) return (x === null) - (y === null) || base(a, b);
+    const d = typeof x === "number" ? x - y : String(x).localeCompare(String(y), "es", { numeric: true, sensitivity: "base" });
+    return d * dir || base(a, b);
+  });
+}
+
+// [{ titulo, color, temas }]. Por responsable, un tema compartido aparece en
+// el grupo de cada persona.
+function ttGrupos(temas) {
+  const grupo = ttConfig().grupo;
+  if (grupo === "estado") {
+    return state.columnas.slice().sort((a, b) => a.orden - b.orden)
+      .map((c) => ({ titulo: c.nombre, color: msDotColor(c.nombre), temas: temas.filter((t) => t.columnaId === c.id) }))
+      .filter((g) => g.temas.length);
+  }
+  if (grupo === "responsable") {
+    const nombres = unique(temas.flatMap(ttNombresResp)).sort((a, b) => a.localeCompare(b, "es"));
+    return [
+      ...nombres.map((n) => ({ titulo: n, temas: temas.filter((t) => ttNombresResp(t).includes(n)) })),
+      { titulo: "Sin responsable", temas: temas.filter((t) => !ttNombresResp(t).length) }
+    ].filter((g) => g.temas.length);
+  }
+  return [{ temas }];
+}
+
+// ---------------- Dibujo ----------------
+function ttEditable(t, key) {
+  return puedeEditar() && Boolean(ttColumna(key)?.tipo) && key !== "comentario";
+}
+
+function ttValorHtml(t, key) {
+  const vacio = `<span class="tt-vacio">—</span>`;
+  switch (key) {
+    case "nombre":
+      return `${t.privado ? icon("candado", 12) + " " : ""}${escHtml(t.nombre)}`;
+    case "estado":
+      return `<span class="tt-estado"><i style="background:${msDotColor(t.estado)}"></i>${escHtml(t.estado)}</span>`;
+    case "etiquetas":
+      return (t.etiquetas || []).length ? `<span class="tt-chips">${t.etiquetas.map((e) => etiquetaChipHtml(e)).join("")}</span>` : vacio;
+    case "responsable":
+      return t.responsable ? respDisplay(t.responsable) : vacio;
+    case "prioridad": {
+      const p = t.prioridad || "Media";
+      return `<span class="prio prio-${p.toLowerCase()}">${p}</span>`;
+    }
+    case "fechaInicio":
+      return t.fechaInicio ? fmtDateNice(t.fechaInicio) : vacio;
+    case "fechaLimite":
+      return (t.fechaLimite ? fmtDateNice(t.fechaLimite) : vacio)
+        + (fechaLimiteDesdeHitos(t) ? `<span class="tt-auto" title="Se toma de la fecha del último hito">${icon("prioridad", 12)}</span>` : "");
+    case "dias": {
+      const d = ttDias(t);
+      if (d === null) return vacio;
+      const cerrado = esTemaFinalizado(t);
+      const tono = cerrado ? "cerrado" : d < 0 ? "vencido" : d <= 7 ? "pronto" : "";
+      return `<span class="tt-dias ${tono}">${tono === "vencido" ? icon("alerta", 13) : ""}${d}d</span>`;
+    }
+    case "avance": {
+      const a = ttAvance(t);
+      if (!a.total) return vacio;
+      return `<span class="tt-avance"><span class="hito-progress-bar"><span class="hito-progress-fill" style="width:${Math.round(a.hechos / a.total * 100)}%"></span></span><span class="hito-progress-label">${a.hechos}/${a.total}</span></span>`;
+    }
+    case "documentos": {
+      const n = (t.documentos || []).length;
+      return n ? `${icon("adjunto", 13)} ${n}` : vacio;
+    }
+    case "comentario": {
+      const c = ttUltimoComentario(t);
+      if (!c) return `<span class="tt-vacio">${puedeEditar() ? "Comentar" : "—"}</span>`;
+      return `<span class="tt-com"><span>${escHtml(c.texto)}</span><small>${fmtDateNice(c.fecha)} · ${escHtml(c.autor || "sistema")}</small></span>`;
+    }
+    default:
+      return t[key] ? escHtml(t[key]) : vacio;
+  }
+}
+
+// Texto de ayuda al pasar el mouse: el valor completo, por si quedo cortado.
+function ttTitulo(t, key) {
+  if (key === "comentario") return ttUltimoComentario(t)?.texto || "Ver y agregar comentarios";
+  if (key === "etiquetas") return (t.etiquetas || []).map((e) => e.nombre).join(", ");
+  if (key === "fechaLimite" && fechaLimiteDesdeHitos(t)) return "Se toma de la fecha del último hito";
+  return ["nombre", "descripcion", "responsable", "solicitante", "municipio", "expediente"].includes(key) ? (t[key] || "") : "";
+}
+
+function ttCeldaHtml(t, col) {
+  const edita = ttEditable(t, col.key) && !(col.key === "fechaLimite" && fechaLimiteDesdeHitos(t));
+  const cls = ["tt-c", `tt-c-${col.key}`, edita ? "tt-edita" : "", col.key === "comentario" ? "tt-abre" : ""].filter(Boolean).join(" ");
+  return `<td class="${cls}" data-col="${col.key}" tabindex="-1" title="${escHtml(ttTitulo(t, col.key))}"><div class="tt-valor">${ttValorHtml(t, col.key)}</div></td>`;
+}
+
+function ttFilaHtml(t, cols) {
+  return `<tr data-id="${escHtml(t.id)}">
+    <td class="tt-c tt-fija ${puedeEditar() ? "tt-edita" : "tt-abre"}" data-col="nombre" tabindex="-1" title="${escHtml(t.nombre)}">
+      <div class="tt-tema">
+        <span class="tt-id">${escHtml(t.id)}</span>
+        <div class="tt-valor">${ttValorHtml(t, "nombre")}</div>
+        <span class="tt-botones">
+          ${puedeEditar() ? `<button type="button" class="tt-ico" data-tt-editar title="Editar tema" aria-label="Editar ${escHtml(t.id)}">${icon("lapiz", 15)}</button>` : ""}
+          <button type="button" class="tt-ico" data-tt-abrir title="Abrir tema" aria-label="Abrir ${escHtml(t.id)}">${icon("abrir", 15)}</button>
+        </span>
+      </div>
+    </td>
+    ${cols.map((c) => ttCeldaHtml(t, c)).join("")}
+  </tr>`;
+}
+
+function ttEncabezadoHtml(col, fija) {
+  const activo = ttOrden.key === col.key;
+  return `<th scope="col" class="${fija ? "tt-fija" : ""}" data-col="${col.key}" aria-sort="${activo ? (ttOrden.dir === 1 ? "ascending" : "descending") : "none"}" ${fija ? "" : 'draggable="true"'}>
+    <button type="button" class="tt-orden" title="Clic para ordenar${fija ? "" : " · arrastrar para mover"}">${escHtml(col.label)}</button>
+  </th>`;
+}
+
+function renderTabla() {
+  if (!document.getElementById("view-tabla")?.classList.contains("active")) return;
+  if (ttEditor) { ttRenderPendiente = true; return; }
+  ttRenderPendiente = false;
+
+  const foco = document.activeElement?.closest?.("#ttBody td[data-col]");
+  const focoEn = foco ? { id: foco.parentElement.dataset.id, key: foco.dataset.col } : null;
+
+  const cfg = ttConfig();
+  const cols = ttColumnasVisibles();
+  const temas = ttTemas();
+  const grupos = ttGrupos(temas);
+
+  els.ttCols.innerHTML = `<col class="tt-col-tema">${cols.map((c) => `<col style="width:${c.ancho}px">`).join("")}`;
+  els.ttTabla.style.setProperty("--tt-resto", `${cols.reduce((s, c) => s + c.ancho, 0)}px`);
+  els.ttHead.innerHTML = `<tr>${ttEncabezadoHtml(TT_COL_NOMBRE, true)}${cols.map((c) => ttEncabezadoHtml(c)).join("")}</tr>`;
+
+  const resto = cols.length ? `<td colspan="${cols.length}"></td>` : "";
+  els.ttBody.innerHTML = temas.length
+    ? grupos.map((g) => (g.titulo
+        ? `<tr class="tt-grupo"><td class="tt-fija"><div>${g.color ? `<i style="background:${g.color}"></i>` : ""}<span>${escHtml(g.titulo)}</span><b>${g.temas.length}</b></div></td>${resto}</tr>`
+        : "") + g.temas.map((t) => ttFilaHtml(t, cols)).join("")).join("")
+    : `<tr class="tt-nada"><td class="tt-fija">No hay temas con estos filtros.</td>${resto}</tr>`;
+
+  els.ttPieFila.hidden = !puedeEditar();
+  els.ttPieResto.hidden = !cols.length;
+  if (cols.length) els.ttPieResto.colSpan = cols.length;
+
+  const total = state.temas.filter(isTemaVisible).length;
+  els.ttCuenta.textContent = temas.length === total ? `${total} tema${total === 1 ? "" : "s"}` : `${temas.length} de ${total} temas`;
+  els.ttAgruparBtn.querySelector("span").textContent = cfg.grupo === "estado" ? "Por estado" : cfg.grupo === "responsable" ? "Por responsable" : "Agrupar";
+  els.ttAgruparBtn.classList.toggle("tt-activo", Boolean(cfg.grupo));
+  els.ttColumnasBtn.querySelector("span").textContent = cfg.ocultas.length ? `Columnas (${cols.length} de ${TT_COLUMNAS.length})` : "Columnas";
+  els.ttColumnasBtn.classList.toggle("tt-activo", cfg.ocultas.length > 0);
+
+  const celda = (focoEn && ttCelda(focoEn.id, focoEn.key)) || els.ttBody.querySelector("td[data-col]");
+  if (celda) celda.tabIndex = 0;
+  if (focoEn && celda) celda.focus({ preventScroll: true });
+}
+
+function ttCelda(id, key) {
+  return [...els.ttBody.querySelectorAll(`td[data-col="${key}"]`)].find((td) => td.parentElement.dataset.id === id) || null;
+}
+
+// Redibuja solo el contenido de una celda. No se toca el <td>: un clic en
+// curso sobre otra parte de la tabla no se pierde.
+function ttRefrescarCelda(id, key) {
+  const t = state.temas.find((x) => x.id === id);
+  if (!t) return;
+  els.ttBody.querySelectorAll(`td[data-col="${key}"]`).forEach((td) => {
+    if (td.parentElement.dataset.id !== id) return;
+    td.querySelector(".tt-valor").innerHTML = ttValorHtml(t, key);
+    td.title = ttTitulo(t, key);
+  });
+}
+
+function ttEstadoGuardado(texto) {
+  els.ttGuardado.textContent = texto;
+  clearTimeout(ttGuardadoTimer);
+  if (texto === "Guardado") ttGuardadoTimer = setTimeout(() => { els.ttGuardado.textContent = ""; }, 2500);
+}
+
+// ---------------- Guardado ----------------
+// Pinta el cambio al toque y lo guarda. Los cambios en vuelo quedan en
+// ttEnVuelo para que un refresco que llegue en el medio no muestre por un
+// instante el valor viejo (ver reloadState). Si falla, vuelve el anterior.
+async function ttGuardar(id, key, valor) {
+  const t = state.temas.find((x) => x.id === id);
+  if (!t) { showToast("Ese tema ya no está en la pizarra."); return; }
+  let cambios, guardar, evento;
+  if (key === "estado") {
+    const col = state.columnas.find((c) => c.id === valor);
+    if (!col) return;
+    const extra = extraPorCambioDeColumna(t, col);
+    cambios = { columnaId: col.id, estado: col.nombre, esInicial: col.esInicial, esFinal: col.esFinal, esArchivado: col.esArchivado };
+    if ("fecha_cierre" in extra) Object.assign(cambios, { fechaCierre: extra.fecha_cierre || "", cerradoPor: extra.cerrado_por || "" });
+    guardar = () => dataApi.updateTemaColumna(id, col.id, extra);
+    evento = `Cambio a ${col.nombre}`;
+  } else {
+    cambios = { [key]: valor };
+    guardar = () => dataApi.updateTemaCampos(id, cambios);
+    evento = `Tema editado: ${ttColumna(key).label.toLowerCase()}`;
+  }
+  const antes = Object.fromEntries(Object.keys(cambios).map((k) => [k, t[k]]));
+  const enVuelo = { pizarraId: state.currentPizarraId, id, cambios };
+  Object.assign(t, cambios);
+  ttEnVuelo.push(enVuelo);
+  [key, "dias"].forEach((k) => ttRefrescarCelda(id, k));
+  ttEstadoGuardado("Guardando…");
+
+  const ok = await withBusy(async () => {
+    await guardar();
+    await dataApi.logActivity(id, evento);
+  });
+  ttEnVuelo.splice(ttEnVuelo.indexOf(enVuelo), 1);
+  if (!ok) {
+    const actual = state.temas.find((x) => x.id === id);
+    if (actual) Object.assign(actual, antes);
+    [key, "dias"].forEach((k) => ttRefrescarCelda(id, k));
+  }
+  if (ttEnVuelo.length) return; // el ultimo en terminar refresca todo
+  ttEstadoGuardado(ok ? "Guardado" : "No se pudo guardar");
+  if (hayModalAbierto()) { pendingRemoteRefresh = true; return; }
+  await withBusy(() => reloadState());
+}
+
+// ---------------- Edicion en la celda ----------------
+function ttTerminarEdicion() {
+  ttEditor = null;
+  // Con demora: esto corre al soltar el foco, en el mousedown de un clic que
+  // todavia no termino; redibujar ahi mismo se comeria ese clic.
+  if (ttRenderPendiente) setTimeout(() => { if (ttRenderPendiente) renderTabla(); }, 250);
+}
+
+function ttEditar(td) {
+  const id = td.parentElement.dataset.id;
+  const key = td.dataset.col;
+  if (ttEditor) ttEditor.cerrar(true);
+  const t = state.temas.find((x) => x.id === id);
+  const col = ttColumna(key);
+  if (!t || !ttEditable(t, key)) return;
+  if (key === "fechaLimite" && fechaLimiteDesdeHitos(t)) {
+    showToast("El vencimiento se toma del último hito. Cambialo desde los hitos del tema.");
+    return;
+  }
+  if (col.tipo === "texto" || col.tipo === "fecha") ttEditarEnCelda(td, t, col);
+  else if (col.tipo === "area") ttEditarTextoLargo(td, t, col);
+  else ttEditarOpciones(td, t, col);
+}
+
+function ttEditarEnCelda(td, t, col) {
+  const { id } = t;
+  const valorEl = td.querySelector(".tt-valor");
+  const inicial = t[col.key] || "";
+  const input = document.createElement("input");
+  input.className = "tt-input";
+  input.type = col.tipo === "fecha" ? "date" : "text";
+  input.value = inicial;
+  input.setAttribute("aria-label", `${col.label} de ${id}`);
+  valorEl.replaceChildren(input);
+  td.classList.add("tt-editando");
+
+  let cerrado = false;
+  const cerrar = (guardar) => {
+    if (cerrado) return;
+    cerrado = true;
+    const valor = input.value.trim();
+    const fechaMala = input.validity.badInput || (col.tipo === "fecha" && valor && !/^[12]\d{3}-/.test(valor));
+    td.classList.remove("tt-editando");
+    ttRefrescarCelda(id, col.key);
+    ttTerminarEdicion();
+    if (!guardar || valor === inicial) return;
+    if (fechaMala) { showToast("Esa fecha no es válida."); return; }
+    if (col.key === "nombre" && !valor) { showToast("El nombre del tema es requerido"); return; }
+    ttGuardar(id, col.key, valor);
+  };
+  ttEditor = { cerrar };
+  input.addEventListener("blur", () => cerrar(true));
+  input.addEventListener("keydown", (e) => {
+    e.stopPropagation();
+    if (e.key !== "Enter" && e.key !== "Escape" && e.key !== "Tab") return;
+    e.preventDefault();
+    cerrar(e.key !== "Escape");
+    ttMoverFoco(td, e.key === "Tab" ? (e.shiftKey ? "ArrowLeft" : "ArrowRight") : null);
+  });
+  input.focus();
+  if (col.tipo === "texto") input.select();
+  else { try { input.showPicker(); } catch (e) { /* sin soporte: queda el campo para escribir */ } }
+}
+
+// Panel flotante anclado a una celda o boton. alCerrar(guardar) corre una
+// sola vez: guardar=false solo con Escape.
+function ttPanel(ancla, { ancho = 260, html, etiqueta, alCerrar }) {
+  ttPanelCerrar?.(true);
+  const el = document.createElement("div");
+  el.className = "tt-panel";
+  el.setAttribute("role", "dialog");
+  el.setAttribute("aria-label", etiqueta);
+  el.style.width = `${Math.min(ancho, window.innerWidth - 16)}px`;
+  el.innerHTML = html;
+  document.body.appendChild(el);
+
+  const ubicar = () => {
+    const r = ancla.getBoundingClientRect();
+    const alto = el.offsetHeight, w = el.offsetWidth;
+    const abajo = window.innerHeight - r.bottom;
+    const arriba = abajo < alto + 12 && r.top > abajo;
+    el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+    el.style.top = `${Math.max(8, arriba ? r.top - alto - 4 : Math.min(r.bottom + 4, window.innerHeight - alto - 8))}px`;
+  };
+  const afuera = (e) => { if (!el.contains(e.target) && !ancla.contains(e.target)) cerrar(true); };
+  const tecla = (e) => {
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cerrar(false, true); return; }
+    if (e.key === "Tab") { setTimeout(() => { if (!el.contains(document.activeElement)) cerrar(true); }, 0); return; }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const ops = [...el.querySelectorAll(".tt-op:not([hidden])")];
+    if (!ops.length || !el.contains(document.activeElement) || document.activeElement.matches("textarea")) return;
+    e.preventDefault();
+    const i = ops.indexOf(document.activeElement);
+    ops[e.key === "ArrowDown" ? Math.min(i + 1, ops.length - 1) : Math.max(i - 1, 0)].focus();
+  };
+  let cerrado = false;
+  const cerrar = (guardar = true, volverFoco = false) => {
+    if (cerrado) return;
+    cerrado = true;
+    document.removeEventListener("pointerdown", afuera, true);
+    document.removeEventListener("keydown", tecla, true);
+    window.removeEventListener("resize", ubicar);
+    els.ttWrap.removeEventListener("scroll", ubicar);
+    el.remove();
+    ttPanelCerrar = null;
+    alCerrar?.(guardar);
+    if (volverFoco) ancla.focus?.({ preventScroll: true });
+  };
+  document.addEventListener("pointerdown", afuera, true);
+  document.addEventListener("keydown", tecla, true);
+  window.addEventListener("resize", ubicar);
+  els.ttWrap.addEventListener("scroll", ubicar);
+  ttPanelCerrar = cerrar;
+  ubicar();
+  return { el, cerrar, ubicar };
+}
+
+function ttEditarTextoLargo(td, t, col) {
+  const { id } = t;
+  const inicial = t[col.key] || "";
+  let area;
+  const panel = ttPanel(td, {
+    ancho: 360,
+    etiqueta: `${col.label} de ${id}`,
+    html: `<textarea class="tt-area" rows="5" aria-label="${col.label}"></textarea><p class="tt-nota">Enter guarda · Mayús + Enter baja de línea · Esc cancela</p>`,
+    alCerrar: (guardar) => {
+      td.classList.remove("tt-editando");
+      ttTerminarEdicion();
+      const valor = area.value.trim();
+      if (guardar && valor !== inicial.trim()) ttGuardar(id, col.key, valor);
+    }
+  });
+  area = panel.el.querySelector("textarea");
+  area.value = inicial;
+  td.classList.add("tt-editando");
+  ttEditor = { cerrar: panel.cerrar };
+  area.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); panel.cerrar(true, true); }
+    if (e.key === "Tab") { e.preventDefault(); panel.cerrar(true); ttMoverFoco(td, e.shiftKey ? "ArrowLeft" : "ArrowRight"); }
+  });
+  area.focus();
+  area.setSelectionRange(area.value.length, area.value.length);
+}
+
+// Opciones de cada columna de lista: { valor, texto, punto?, marcada }.
+// Se suma siempre lo que el tema ya tiene, aunque no este en la lista (una
+// provincia escrita a mano, alguien que no figura en Responsables).
+function ttOpciones(t, key) {
+  if (key === "estado") {
+    return state.columnas.slice().sort((a, b) => a.orden - b.orden)
+      .map((c) => ({ valor: c.id, texto: c.nombre, punto: msDotColor(c.nombre), marcada: c.id === t.columnaId }));
+  }
+  if (key === "prioridad") {
+    return ["Alta", "Media", "Baja"].map((p) => ({ valor: p, texto: p, punto: PRIORIDAD_COLORS[p], marcada: (t.prioridad || "Media") === p }));
+  }
+  if (key === "provincia") {
+    const usadas = state.temas.map((x) => x.provincia).filter((p) => p && !TT_PROVINCIAS.includes(p));
+    const todas = unique([...TT_PROVINCIAS, ...usadas]).sort((a, b) => a.localeCompare(b, "es"));
+    return [{ valor: "", texto: "Sin provincia", marcada: !t.provincia }, ...todas.map((p) => ({ valor: p, texto: p, marcada: t.provincia === p }))];
+  }
+  if (key === "responsable") {
+    const actuales = ttNombresResp(t);
+    const base = state.responsables.map((r) => [r.nombre, r.apellido].filter(Boolean).join(" "));
+    return unique([...base, ...actuales]).sort((a, b) => a.localeCompare(b, "es")).map((n) => ({ valor: n, texto: n, marcada: actuales.includes(n) }));
+  }
+  const actuales = t.etiquetas || [];
+  const reg = getEtiquetasRegistro();
+  return [...reg, ...actuales.filter((e) => !reg.some((r) => r.nombre === e.nombre))]
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, "es"))
+    .map((e) => ({ valor: e.nombre, texto: e.nombre, punto: resolveTagColor(e.color).bg, marcada: actuales.some((x) => x.nombre === e.nombre) }));
+}
+
+function ttEditarOpciones(td, t, col) {
+  const { id } = t;
+  const multi = col.tipo === "multi";
+  const ops = ttOpciones(t, col.key);
+  const iniciales = ops.filter((o) => o.marcada).map((o) => o.valor);
+  let elegidas = [...iniciales];
+  const buscador = ops.length > 8;
+  const panel = ttPanel(td, {
+    ancho: 260,
+    etiqueta: `${col.label} de ${id}`,
+    html: `
+      ${buscador ? `<label class="tt-buscar">${icon("buscar", 14)}<input type="text" placeholder="Buscar" aria-label="Buscar en ${col.label.toLowerCase()}"></label>` : ""}
+      <div class="tt-lista">
+        ${ops.map((o, i) => `<button type="button" class="tt-op" data-i="${i}" aria-pressed="${o.marcada}">
+          ${multi ? `<span class="ms-box ${o.marcada ? "on" : ""}">${icon("check", 12)}</span>` : ""}
+          ${o.punto ? `<i style="background:${o.punto}"></i>` : ""}
+          <span class="tt-op-texto">${escHtml(o.texto)}</span>
+          ${!multi && o.marcada ? icon("check", 14) : ""}
+        </button>`).join("") || `<p class="tt-nota">${col.key === "etiquetas" ? "Todavía no hay etiquetas. Creálas abriendo el tema." : "Todavía no hay opciones cargadas."}</p>`}
+      </div>
+      ${multi ? `<div class="tt-panel-pie"><button type="button" class="primary" data-listo>Listo</button></div>` : ""}`,
+    alCerrar: (guardar) => {
+      td.classList.remove("tt-editando");
+      ttTerminarEdicion();
+      if (!multi || !guardar) return;
+      if (elegidas.length === iniciales.length && elegidas.every((v) => iniciales.includes(v))) return;
+      const actual = state.temas.find((x) => x.id === id) || t;
+      if (col.key === "responsable") {
+        // Mismo criterio que el formulario: solo el estado Pendiente admite
+        // quedar sin responsable.
+        if (!elegidas.length && actual.estado !== "Pendiente") { showToast("Selecciona al menos un responsable"); return; }
+        ttGuardar(id, "responsable", elegidas.join(", "));
+        return;
+      }
+      const reg = [...(actual.etiquetas || []), ...getEtiquetasRegistro()];
+      ttGuardar(id, "etiquetas", elegidas.map((n) => reg.find((e) => e.nombre === n)).filter(Boolean).map(({ nombre, color }) => ({ nombre, color })));
+    }
+  });
+  td.classList.add("tt-editando");
+  ttEditor = { cerrar: panel.cerrar };
+  // Responsables: se respeta el orden en que ya estaban cargados.
+  if (col.key === "responsable") elegidas = ttNombresResp(t);
+
+  panel.el.querySelectorAll(".tt-op").forEach((b) => b.addEventListener("click", () => {
+    const { valor } = ops[Number(b.dataset.i)];
+    if (!multi) {
+      const actual = iniciales[0];
+      panel.cerrar(true, true);
+      if (valor !== actual) ttGuardar(id, col.key, valor);
+      return;
+    }
+    const on = !elegidas.includes(valor);
+    elegidas = on ? [...elegidas, valor] : elegidas.filter((v) => v !== valor);
+    b.setAttribute("aria-pressed", String(on));
+    b.querySelector(".ms-box").classList.toggle("on", on);
+  }));
+  panel.el.querySelector("[data-listo]")?.addEventListener("click", () => panel.cerrar(true, true));
+  const buscar = panel.el.querySelector(".tt-buscar input");
+  buscar?.addEventListener("input", () => {
+    const q = msNorm(buscar.value.trim());
+    panel.el.querySelectorAll(".tt-op").forEach((b) => { b.hidden = !msNorm(ops[Number(b.dataset.i)].texto).includes(q); });
+  });
+  buscar?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    panel.el.querySelector(".tt-op:not([hidden])")?.click();
+  });
+  (buscar || panel.el.querySelector('.tt-op[aria-pressed="true"]') || panel.el.querySelector(".tt-op"))?.focus();
+}
+
+// ---------------- Teclado, clics y encabezado ----------------
+// Flechas como en una planilla: la celda con foco es la unica parada de Tab.
+function ttMoverFoco(td, tecla) {
+  let destino = td;
+  if (tecla === "ArrowLeft" || tecla === "ArrowRight") {
+    const celdas = [...td.parentElement.querySelectorAll("td[data-col]")];
+    destino = celdas[celdas.indexOf(td) + (tecla === "ArrowRight" ? 1 : -1)] || td;
+  } else if (tecla) {
+    const filas = [...els.ttBody.querySelectorAll("tr[data-id]")];
+    const fila = filas[filas.indexOf(td.parentElement) + (tecla === "ArrowDown" ? 1 : -1)];
+    destino = fila?.querySelector(`td[data-col="${td.dataset.col}"]`) || td;
+  }
+  destino.focus();
+  destino.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function ttAccionCelda(td) {
+  const t = state.temas.find((x) => x.id === td.parentElement.dataset.id);
+  if (!t) return;
+  const key = td.dataset.col;
+  if (key === "comentario") ttAbrirComentarios(t);
+  else if (key === "nombre" && !puedeEditar()) openTemaFormById(t.id);
+  else if (ttEditable(t, key)) ttEditar(td);
+}
+
+// El panel de actividad del tema ya permite leer y comentar (el cuadro para
+// escribir solo aparece en modo edicion).
+function ttAbrirComentarios(t) {
+  feedPanelVisible = true;
+  openTemaForm(t, undefined, { mode: puedeEditar() ? "edit" : "view" });
+  requestAnimationFrame(() => {
+    document.getElementById("taskFeedPanel")?.scrollIntoView({ block: "nearest" });
+    if (puedeEditar()) feedQuillInstance?.focus();
+  });
+}
+
+function ttOrdenarPor(key) {
+  if (ttOrden.key !== key) ttOrden = { key, dir: 1 };
+  else if (ttOrden.dir === 1) ttOrden = { key, dir: -1 };
+  else ttOrden = { key: null, dir: 1 };
+  renderTabla();
+}
+
+// Mueve una columna delante o detras de otra.
+function ttMoverColumna(key, destino, despues) {
+  if (key === destino) return;
+  const orden = ttConfig().orden.filter((k) => k !== key);
+  orden.splice(orden.indexOf(destino) + (despues ? 1 : 0), 0, key);
+  ttGuardarConfig({ orden });
+}
+
+function ttPanelColumnas() {
+  const cuerpo = () => {
+    const cfg = ttConfig();
+    return `<div class="tt-lista tt-cols">${cfg.orden.map((k, i) => {
+      const on = !cfg.ocultas.includes(k);
+      const { label } = ttColumna(k);
+      return `<div class="tt-col-fila">
+        <button type="button" class="tt-op" data-ver="${k}" aria-pressed="${on}"><span class="ms-box ${on ? "on" : ""}">${icon("check", 12)}</span><span class="tt-op-texto">${escHtml(label)}</span></button>
+        <button type="button" class="tt-ico" data-mover="-1" data-key="${k}" ${i === 0 ? "disabled" : ""} aria-label="Subir ${escHtml(label)}">${icon("chevronArriba", 14)}</button>
+        <button type="button" class="tt-ico" data-mover="1" data-key="${k}" ${i === cfg.orden.length - 1 ? "disabled" : ""} aria-label="Bajar ${escHtml(label)}">${icon("chevronAbajo", 14)}</button>
+      </div>`;
+    }).join("")}</div>
+    <div class="tt-panel-pie"><button type="button" class="ghost" data-restablecer>Restablecer</button></div>`;
+  };
+  const panel = ttPanel(els.ttColumnasBtn, { ancho: 290, etiqueta: "Columnas de la tabla", html: cuerpo() });
+  panel.el.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    const cfg = ttConfig();
+    const sel = b.dataset.ver ? `[data-ver="${b.dataset.ver}"]` : b.dataset.key ? `[data-key="${b.dataset.key}"][data-mover="${b.dataset.mover}"]` : "[data-restablecer]";
+    if (b.dataset.ver) {
+      const k = b.dataset.ver;
+      ttGuardarConfig({ ocultas: cfg.ocultas.includes(k) ? cfg.ocultas.filter((x) => x !== k) : [...cfg.ocultas, k] });
+    } else if (b.dataset.mover) {
+      const orden = [...cfg.orden];
+      const i = orden.indexOf(b.dataset.key), j = i + Number(b.dataset.mover);
+      [orden[i], orden[j]] = [orden[j], orden[i]];
+      ttGuardarConfig({ orden });
+    } else {
+      ttGuardarConfig({ orden: TT_COLUMNAS.map((c) => c.key), ocultas: [] });
+    }
+    const scroll = panel.el.querySelector(".tt-lista").scrollTop;
+    panel.el.innerHTML = cuerpo();
+    panel.el.querySelector(".tt-lista").scrollTop = scroll;
+    panel.el.querySelector(sel)?.focus({ preventScroll: true });
+  });
+  panel.el.querySelector(".tt-op").focus();
+}
+
+function ttPanelAgrupar() {
+  const actual = ttConfig().grupo;
+  const panel = ttPanel(els.ttAgruparBtn, {
+    ancho: 200,
+    etiqueta: "Agrupar filas",
+    html: `<div class="tt-lista">${[["", "Sin agrupar"], ["estado", "Por estado"], ["responsable", "Por responsable"]].map(([g, texto]) =>
+      `<button type="button" class="tt-op" data-grupo="${g}" aria-pressed="${actual === g}"><span class="tt-op-texto">${texto}</span>${actual === g ? icon("check", 14) : ""}</button>`).join("")}</div>`
+  });
+  panel.el.querySelectorAll("[data-grupo]").forEach((b) => b.addEventListener("click", () => {
+    panel.cerrar(true, true);
+    ttGuardarConfig({ grupo: b.dataset.grupo });
+  }));
+  panel.el.querySelector('[aria-pressed="true"]').focus();
+}
+
+// ---------------- Alta desde la ultima fila ----------------
+async function ttCrearTema() {
+  const nombre = els.ttNuevo.value.trim();
+  if (!nombre || ttCreando || !puedeEditar()) return;
+  ttCreando = true;
+  els.ttNuevo.readOnly = true;
+  let draft = null;
+  const ok = await withBusy(async () => {
+    // Sin vencimiento: se carga despues en la celda o con los hitos.
+    draft = { ...nuevoTemaDraft(await nextTemaId()), nombre, fechaLimite: "", creadoPor: activeUserId() };
+    await dataApi.createTema(draft);
+    await dataApi.logActivity(draft.id, "Tema creado");
+    els.ttNuevo.value = "";
+    await reloadState();
+  });
+  els.ttNuevo.readOnly = false;
+  ttCreando = false;
+  if (!ok) return;
+  const td = ttCelda(draft.id, "nombre");
+  if (td) {
+    td.scrollIntoView({ block: "nearest" });
+    td.parentElement.classList.add("tt-nueva");
+    showToast(`${draft.id} creado`);
+  } else {
+    showToast(`${draft.id} creado. No aparece en la tabla por los filtros que tenés puestos.`);
+  }
+  els.ttNuevo.focus({ preventScroll: true });
+}
+
+// ---------------- Exportar ----------------
+// Lo que se ve: filtros, orden y columnas visibles.
+async function ttExportar() {
+  const temas = ttTemas();
+  if (!temas.length) { showToast("No hay temas para exportar con estos filtros."); return; }
+  const cols = [{ key: "id", label: "Código", ancho: 80 }, { key: "nombre", label: "Nombre del tema", ancho: 340 }, ...ttColumnasVisibles()];
+  const valor = (t, key) => {
+    switch (key) {
+      case "etiquetas": return (t.etiquetas || []).map((e) => e.nombre).join(", ");
+      case "prioridad": return t.prioridad || "Media";
+      case "fechaInicio": case "fechaLimite": return t[key] ? new Date(`${t[key]}T00:00:00Z`) : "";
+      case "dias": return ttDias(t) ?? "";
+      case "avance": { const a = ttAvance(t); return a.total ? `${a.hechos} de ${a.total}` : ""; }
+      case "documentos": return (t.documentos || []).length;
+      case "comentario": { const c = ttUltimoComentario(t); return c ? `${fmtDateNice(c.fecha)} · ${c.autor || "sistema"}: ${c.texto}` : ""; }
+      default: return t[key] || "";
+    }
+  };
+  const ok = await withBusy(async () => {
+    const wb = new ExcelJS.Workbook();
+    wb.creator = "Seguimiento-Hitos";
+    wb.created = new Date();
+    const ws = wb.addWorksheet("Temas", { views: [{ state: "frozen", xSplit: 2, ySplit: 1 }] });
+    ws.columns = cols.map((c) => ({ width: Math.round(c.ancho / 7) }));
+    cols.forEach((c, i) => {
+      const cell = ws.getRow(1).getCell(i + 1);
+      cell.value = c.label;
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: REPORTE_HEADER_FILL } };
+      cell.font = { bold: true, size: 11, color: { argb: "FFFFFFFF" }, name: "Arial" };
+      cell.alignment = { vertical: "middle", wrapText: true };
+    });
+    temas.forEach((t, f) => cols.forEach((c, i) => {
+      const cell = ws.getRow(f + 2).getCell(i + 1);
+      cell.value = valor(t, c.key);
+      cell.font = { size: 10, name: "Arial" };
+      cell.alignment = { vertical: "top", wrapText: true };
+      if (cell.value instanceof Date) cell.numFmt = "dd/mm/yyyy";
+      if (c.key === "dias" && cell.value < 0 && !esTemaFinalizado(t)) cell.font = { size: 10, name: "Arial", bold: true, color: { argb: "FFDC2626" } };
+    }));
+    ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: temas.length + 1, column: cols.length } };
+    download(`tabla_temas_${fmtDate(new Date())}.xlsx`, await wb.xlsx.writeBuffer(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  });
+  if (ok) showToast(`Se exportaron ${temas.length} tema${temas.length === 1 ? "" : "s"}.`);
+}
+
+// Se llama una vez desde bindEvents. Todo delegado: el contenido de la tabla
+// se redibuja entero en cada render.
+function bindTabla() {
+  els.ttHead.addEventListener("click", (e) => {
+    const th = e.target.closest(".tt-orden")?.closest("th");
+    if (th) ttOrdenarPor(th.dataset.col);
+  });
+
+  let arrastrada = null;
+  const lado = (th, e) => { const r = th.getBoundingClientRect(); return e.clientX > r.left + r.width / 2; };
+  const limpiar = () => els.ttHead.querySelectorAll("th").forEach((x) => x.classList.remove("tt-antes", "tt-despues", "tt-arrastra"));
+  els.ttHead.addEventListener("dragstart", (e) => {
+    const th = e.target.closest("th[draggable]");
+    if (!th) return;
+    arrastrada = th.dataset.col;
+    th.classList.add("tt-arrastra");
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/plain", arrastrada);
+  });
+  els.ttHead.addEventListener("dragover", (e) => {
+    const th = e.target.closest("th[draggable]");
+    if (!arrastrada || !th) return;
+    e.preventDefault();
+    const despues = lado(th, e);
+    els.ttHead.querySelectorAll("th").forEach((x) => {
+      x.classList.toggle("tt-antes", x === th && !despues && th.dataset.col !== arrastrada);
+      x.classList.toggle("tt-despues", x === th && despues && th.dataset.col !== arrastrada);
+    });
+  });
+  els.ttHead.addEventListener("drop", (e) => {
+    const th = e.target.closest("th[draggable]");
+    if (!arrastrada || !th) return;
+    e.preventDefault();
+    ttMoverColumna(arrastrada, th.dataset.col, lado(th, e));
+  });
+  els.ttHead.addEventListener("dragend", () => { arrastrada = null; limpiar(); });
+
+  els.ttBody.addEventListener("click", (e) => {
+    const td = e.target.closest("td[data-col]");
+    if (!td || e.target.closest(".tt-input")) return;
+    if (td.classList.contains("tt-editando")) { ttEditor?.cerrar(true); return; }
+    const { id } = td.parentElement.dataset;
+    if (e.target.closest("[data-tt-abrir]")) { openTemaFormById(id); return; }
+    if (e.target.closest("[data-tt-editar]")) { openTemaFormById(id, { mode: "edit" }); return; }
+    ttAccionCelda(td);
+  });
+  els.ttBody.addEventListener("keydown", (e) => {
+    if (!e.target.matches("td[data-col]")) return;
+    if (e.key === "Enter" || e.key === "F2" || e.key === " ") { e.preventDefault(); ttAccionCelda(e.target); }
+    else if (e.key.startsWith("Arrow") && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); ttMoverFoco(e.target, e.key); }
+  });
+  els.ttBody.addEventListener("focusin", (e) => {
+    if (!e.target.matches("td[data-col]")) return;
+    els.ttBody.querySelectorAll('td[tabindex="0"]').forEach((td) => { td.tabIndex = -1; });
+    e.target.tabIndex = 0;
+  });
+
+  els.ttNuevo.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); ttCrearTema(); }
+    if (e.key === "Escape") els.ttNuevo.value = "";
+  });
+  els.ttAgruparBtn.addEventListener("click", () => (ttPanelCerrar ? ttPanelCerrar(true) : ttPanelAgrupar()));
+  els.ttColumnasBtn.addEventListener("click", () => (ttPanelCerrar ? ttPanelCerrar(true) : ttPanelColumnas()));
+  els.ttExportarBtn.addEventListener("click", ttExportar);
+  $("btnNewTemaTabla").addEventListener("click", () => openTemaForm());
 }
 
 // =========================================================
@@ -4019,7 +4841,7 @@ function dayCell(d, outside, events, todayStr, maxVisible) {
 function collectCalendarEvents() {
   const out = [];
   state.temas.filter(isTemaVisible).forEach((t) => {
-    out.push({ id: t.id, nombre: t.nombre, fecha: t.fechaLimite, estado: t.estado });
+    if (t.fechaLimite) out.push({ id: t.id, nombre: t.nombre, fecha: t.fechaLimite, estado: t.estado });
     hitosDe(t).forEach((h) => out.push({ id: t.id, nombre: `${t.id}: ${h.nombre}`, fecha: h.fechaLimite, estado: h.estado }));
   });
   return out;
@@ -4145,6 +4967,7 @@ function renderExpedientes() {
 // vencimiento (fecha_limite - hoy). No hay ajuste manual; si la fecha se
 // pospone el nivel baja solo, si se acerca o vence sube solo.
 function computeAlertLevel(fechaLimite) {
+  if (!fechaLimite) return { n: 1, label: "Normal" }; // sin vencimiento cargado
   const d = daysUntil(fechaLimite);
   if (d <= 0) return { n: 4, label: "Crítico" };
   if (d <= 7) return { n: 3, label: "Urgente" };
@@ -5737,22 +6560,21 @@ function buildDatosFieldsHtml(draft, mode) {
     : `<label>Municipio<div class="task-view-value">${escHtml(draft.municipio || "-")}</div></label>`;
 
   const inicioField = editable
-    ? `<label>Inicio<input type="date" name="fechaInicio" value="${draft.fechaInicio || fmtDate(new Date())}" /></label>`
+    ? `<label>Inicio<input type="date" name="fechaInicio" value="${draft.fechaInicio || ""}" /></label>`
     : `<label>Inicio<div class="task-view-value">${fmtDateNice(draft.fechaInicio)}</div></label>`;
 
   const vencimientoField = editable
-    ? `<label>Vencimiento<input type="date" name="fechaLimite" id="taskFechaLimiteInput" value="${draft.fechaLimite || fmtDate(new Date())}" ${fechaLimiteDesdeHitos(draft) ? 'readonly class="fecha-desde-hitos" title="Se toma de la fecha del ultimo hito"' : ""} /></label>`
+    ? `<label>Vencimiento<input type="date" name="fechaLimite" id="taskFechaLimiteInput" value="${draft.fechaLimite || ""}" ${fechaLimiteDesdeHitos(draft) ? 'readonly class="fecha-desde-hitos" title="Se toma de la fecha del ultimo hito"' : ""} /></label>`
     : `<label>Vencimiento<div class="task-view-value">${fmtDateNice(draft.fechaLimite)}${fechaLimiteDesdeHitos(draft) ? ` <span class="fecha-desde-hitos-hint">(último hito)</span>` : ""}</div></label>`;
 
   const diasField = `<label>Días restantes<div class="task-view-value">${diasRestantesBadge(draft.fechaLimite || "", esTemaFinalizado(draft) ? draft.fechaCierre : null, editable ? "taskDiasBadge" : undefined)}</div></label>`;
 
   const descripcionField = editable
-    ? `<label>Descripcion<textarea name="descripcion">${escHtml(draft.descripcion || "")}</textarea></label>`
-    : `<label>Descripcion<div class="task-view-value" style="white-space:pre-wrap">${draft.descripcion ? escHtml(draft.descripcion) : "-"}</div></label>`;
+    ? `<label class="task-datos-ancho">Descripción<textarea name="descripcion">${escHtml(draft.descripcion || "")}</textarea></label>`
+    : `<label class="task-datos-ancho">Descripción<div class="task-view-value" style="white-space:pre-wrap">${draft.descripcion ? escHtml(draft.descripcion) : "-"}</div></label>`;
 
-  // Nota: "descripcion" ya no se muestra en ningun lado (rediseno v2.5, campo
-  // sin uso real) — el dato sigue existiendo en draft/DB, solo se dejo de
-  // renderizar. La privacidad se mudo al boton candado del header (ver
+  // "descripcion" vuelve a mostrarse: es una columna editable de la pestaña
+  // Tabla. La privacidad vive en el boton candado del header (ver
   // lockButtonHtml), reemplazando el viejo checkbox de aca.
   return `
     <div class="task-datos-grid">
@@ -5765,6 +6587,7 @@ function buildDatosFieldsHtml(draft, mode) {
       ${inicioField}
       ${vencimientoField}
       ${diasField}
+      ${descripcionField}
     </div>
   `;
 }
@@ -7154,14 +7977,14 @@ function renderTaskFormShell(draft, isEdit, initialMode) {
   render("general");
 }
 
-async function openTemaForm(existing = null, defaultEstado = "Pendiente", opts = {}) {
-  const isEdit = Boolean(existing);
+// Tema nuevo con los valores por defecto (formulario y fila vacia de la Tabla).
+function nuevoTemaDraft(id, defaultEstado = "Pendiente") {
   const defaultCol = state.columnas.find((c) => c.nombre === defaultEstado)
     || state.columnas.find((c) => c.esInicial)
     || state.columnas[0]
     || null;
-  const draft = existing || {
-    id: await nextTemaId(),
+  return {
+    id,
     nombre: "", solicitante: "", etiquetas: [],
     prioridad: "Media", responsable: state.config.currentUser,
     columnaId: defaultCol ? defaultCol.id : null,
@@ -7177,6 +8000,11 @@ async function openTemaForm(existing = null, defaultEstado = "Pendiente", opts =
     ultimaActualizacion: fmtDate(new Date()),
     __persisted: false  // aun no existe en Supabase
   };
+}
+
+async function openTemaForm(existing = null, defaultEstado = "Pendiente", opts = {}) {
+  const isEdit = Boolean(existing);
+  const draft = existing || nuevoTemaDraft(await nextTemaId(), defaultEstado);
   const mode = opts.mode || (isEdit ? "view" : "edit");
   renderTaskFormShell(draft, isEdit, mode);
   els.modalTask.showModal();
@@ -8769,6 +9597,7 @@ function fmtDateFeed(s) {
 
 function dateTone(s, estado) {
   if (esNombreEstadoFinalizado(estado)) return "tone-done";
+  if (!s) return "tone-blue"; // sin vencimiento cargado
   const d = daysUntil(s);
   if (d < 0) return "tone-red";
   if (d <= 3) return "tone-orange";
