@@ -59,7 +59,7 @@ export async function fetchInitialState(pizarraId = null) {
     supabase.from("expedientes").select("*").eq("pizarra_id", currentPizarraId).order("numero"),
     supabase.from("responsables").select("*").eq("pizarra_id", currentPizarraId).order("nombre"),
     supabase.from("comentarios").select("*").eq("pizarra_id", currentPizarraId).order("created_at", { ascending: true }),
-    supabase.from("activity_log").select("*").eq("pizarra_id", currentPizarraId).order("created_at", { ascending: true }),
+    fetchHistorial(currentPizarraId),
     supabase.from("documentos").select("*").eq("pizarra_id", currentPizarraId).order("created_at", { ascending: true }),
     supabase.from("profiles").select("*").order("created_at", { ascending: true }),
     supabase.from("etiquetas").select("*").eq("pizarra_id", currentPizarraId).order("orden", { ascending: true, nullsFirst: false }).order("nombre"),
@@ -105,6 +105,21 @@ export async function fetchInitialState(pizarraId = null) {
 // =====================================================================
 // Historial (activity_log)
 // =====================================================================
+// La base devuelve como mucho 1000 filas por pedido. Este historial es la
+// unica tabla que ya supera esa cantidad: sin pedirlo por partes llegaban solo
+// las 1000 mas viejas y la actividad nueva no aparecia en ningun lado.
+async function fetchHistorial(pizarraId) {
+  const POR_PEDIDO = 1000;
+  const filas = [];
+  for (;;) {
+    const r = await supabase.from("activity_log").select("*").eq("pizarra_id", pizarraId)
+      .order("created_at", { ascending: true }).order("id").range(filas.length, filas.length + POR_PEDIDO - 1);
+    must(r);
+    filas.push(...(r.data || []));
+    if ((r.data || []).length < POR_PEDIDO) return { data: filas, error: null };
+  }
+}
+
 export async function logActivity(temaId, event, opts = {}) {
   must(await supabase.from("activity_log").insert({
     tema_id: temaId,

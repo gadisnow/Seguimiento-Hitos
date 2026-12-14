@@ -8,6 +8,7 @@ import { autoTable } from "jspdf-autotable";
 import Quill from "quill";
 import "quill/dist/quill.snow.css";
 import DOMPurify from "dompurify";
+import { informeDashboardPdf, excelAtencion } from "./src/dashboardInforme.js";
 
 function simpleHash(str) {
   let h = 0;
@@ -315,8 +316,6 @@ let reportFiltersDraft = defaultReportFilters();
 
 // Datos principales NO se guardan en localStorage (viven en Supabase).
 function saveState() { /* no-op: persistimos via dataApi */ }
-
-const charts = {};
 
 function getDark() { return document.documentElement.dataset.theme === "dark"; }
 
@@ -628,6 +627,15 @@ function applyDarkVisual(isDark) {
   if (sw) sw.classList.toggle("on", isDark);
 }
 
+// Desde el menu de usuario o desde el boton del Dashboard.
+function alternarModoOscuro() {
+  const isDark = !getDark();
+  document.documentElement.dataset.theme = isDark ? "dark" : "light";
+  localStorage.setItem("sgtemas_theme", isDark ? "dark" : "light");
+  applyDarkVisual(isDark);
+  renderDashboard();
+}
+
 function canDelete() { return puedeEliminar(); }
 
 // =========================================================
@@ -673,28 +681,12 @@ const $ = (id) => document.getElementById(id);
 
 const els = {
   globalSearch:       $("globalSearch"),
-  kpiRow:             $("kpiRow"),
-  donutResp:          $("donutResp"),
-  donutEstado:        $("donutEstado"),
-  donutRespTotal:     $("donutRespTotal"),
-  donutEstadoTotal:   $("donutEstadoTotal"),
-  legendResp:         $("legendResp"),
-  legendEstado:       $("legendEstado"),
-  donutPrioridad:      $("donutPrioridad"),
-  donutPrioridadTotal: $("donutPrioridadTotal"),
-  legendPrioridad:     $("legendPrioridad"),
-  tagsChart:           $("tagsChart"),
-  trendChart:          $("trendChart"),
-  dashFResponsable:    $("dashFResponsable"),
-  dashFEstado:         $("dashFEstado"),
-  dashFPrioridad:      $("dashFPrioridad"),
-  dashClearFilters:    $("dashClearFilters"),
-  dashTagChips:        $("dashTagChips"),
-  dashCount:           $("dashCount"),
-  dashCountSub:        $("dashCountSub"),
-  semaforoList:       $("semaforoList"),
-  alertList:          $("alertList"),
-  atencionList:       $("atencionList"),
+  dash:               $("view-dashboard"),
+  dashFPrograma:      $("dashFPrograma"),
+  dashFResponsable:   $("dashFResponsable"),
+  dashFEstado:        $("dashFEstado"),
+  dashFPrioridad:     $("dashFPrioridad"),
+  dashClearFilters:   $("dashClearFilters"),
   agendaKanban:       $("agendaKanban"),
   tableExpedientes:   $("tableExpedientes"),
   notasGrid:          $("notasGrid"),
@@ -810,18 +802,14 @@ let currentDrawerTemaId = null;
 let respViewMode = "tarjetas";
 let showMisTemasOnly = false;
 let showMisTemasTabla = false;
-// Filtros propios del Dashboard -- estado independiente de los de Agenda
-// (els.fResponsable/fEstado/fPrioridad/fEtiqueta), asi cambiar de pestana no
-// pisa lo que el usuario tenia elegido en cada vista.
-let dashFiltros = { responsable: [], estado: [], prioridad: [], etiquetas: [] };
 const PRIORIDAD_COLORS = { "Alta": "#dc2626", "Media": "#f59e0b", "Baja": "#3b82f6" };
 
-// Historial de KPIs (flecha "avance desde la semana pasada", ver
-// supabase/migrations/033_dashboard_kpi_snapshots.sql). kpiBaseline es la
-// foto mas reciente a >= 7 dias; se cachea por pizarra para no repetir el
-// fetch en cada render (los filtros del dashboard re-renderizan seguido).
-let kpiBaseline = null;
-let kpiBaselinePizarraId = null;
+// Dashboard (ver datosDashboard). Colores de los estados base segun el manual
+// de tableros; una columna creada por el usuario usa el de su columna.
+const DASH_ESTADO_TONO = { "En curso": "info", "Bloqueado": "crit", "En revision": "warn", "Pendiente": "none" };
+const DASH_BARRAS = 12; // barras por grafico, el resto se agrupa
+const DASH_FILAS = 5;   // filas de una lista antes de "Ver todos"
+const dashAbiertas = new Set(); // listas con "Ver todos" abierto
 let kpiSnapshotSavedKey = null; // `${pizarraId}:${fecha}` ya guardado esta sesion
 
 // =========================================================
@@ -1007,13 +995,6 @@ function bindEvents() {
     navigateTo(btn.dataset.view);
   });
 
-  document.querySelectorAll("[data-link]").forEach((a) => {
-    a.addEventListener("click", (e) => {
-      e.preventDefault();
-      navigateTo(a.dataset.link);
-    });
-  });
-
   document.querySelectorAll(".data-table th.sortable").forEach((th) => {
     th.addEventListener("click", () => setTableSort(th.dataset.sortTable, th.dataset.sortKey));
   });
@@ -1060,7 +1041,7 @@ function bindEvents() {
 
   [els.fResponsable, els.fEstado, els.fPrioridad, els.fEtiqueta,
    els.fTResponsable, els.fTEstado, els.fTPrioridad, els.fTEtiqueta,
-   els.dashFResponsable, els.dashFEstado, els.dashFPrioridad].forEach(enhanceMultiSelect);
+   els.dashFPrograma, els.dashFResponsable, els.dashFEstado, els.dashFPrioridad].forEach(enhanceMultiSelect);
   enhanceDataTables();
   // Punto de color por opcion: solo en el filtro de estados (manual v3.1).
   [els.fEstado, els.fTEstado, els.dashFEstado].forEach((s) => (s.dataset.dots = "estado"));
@@ -1074,16 +1055,7 @@ function bindEvents() {
 
   [els.fResponsable, els.fEstado, els.fPrioridad, els.fEtiqueta].forEach((s) => s.addEventListener("change", renderAll));
 
-  // Filtros propios del Dashboard: estado independiente (dashFiltros), asi
-  // que alcanza con re-renderizar el dashboard, no toda la app.
-  els.dashFResponsable.addEventListener("change", () => { dashFiltros.responsable = selVals(els.dashFResponsable); renderDashboard(); });
-  els.dashFEstado.addEventListener("change", () => { dashFiltros.estado = selVals(els.dashFEstado); renderDashboard(); });
-  els.dashFPrioridad.addEventListener("change", () => { dashFiltros.prioridad = selVals(els.dashFPrioridad); renderDashboard(); });
-  els.dashClearFilters.addEventListener("click", () => {
-    dashFiltros = { responsable: [], estado: [], prioridad: [], etiquetas: [] };
-    [els.dashFResponsable, els.dashFEstado, els.dashFPrioridad].forEach(clearSel);
-    renderDashboard();
-  });
+  bindDashboard();
   els.globalSearch.addEventListener("input", renderAll);
 
   els.btnMisTemas.addEventListener("click", () => {
@@ -1196,16 +1168,7 @@ function bindEvents() {
     closeAllRespDropdowns();
   }, true);
 
-  const darkBtn = $("darkToggle");
-  if (darkBtn) {
-    darkBtn.addEventListener("click", () => {
-      const isDark = !getDark();
-      document.documentElement.dataset.theme = isDark ? "dark" : "light";
-      localStorage.setItem("sgtemas_theme", isDark ? "dark" : "light");
-      applyDarkVisual(isDark);
-      renderDashboard();
-    });
-  }
+  $("darkToggle")?.addEventListener("click", alternarModoOscuro);
 
   // Cambios remotos diferidos mientras un modal estaba abierto (ver
   // onRemoteBoardChange): se aplican recien al cerrarlo, sin importar si
@@ -1873,8 +1836,12 @@ function fillFilterOptions() {
   fillSelect(els.fTPrioridad, ["Alta", "Media", "Baja"], "Prioridad");
   fillSelect(els.fTEtiqueta, etiquetasActivas, "Etiquetas");
 
-  fillSelect(els.dashFResponsable, unique(visibles.map((t) => t.responsable)), "Responsable");
-  fillSelect(els.dashFEstado, state.columnas.slice().sort((a, b) => a.orden - b.orden).map((c) => c.nombre), "Estado");
+  // Dashboard: no cuenta los archivados, asi que sus filtros tampoco.
+  const cartera = visibles.filter((t) => !t.esArchivado);
+  const porNombre = (lista) => unique(lista).sort((a, b) => a.localeCompare(b, "es"));
+  fillSelect(els.dashFPrograma, porNombre(cartera.flatMap((t) => (t.etiquetas || []).map((e) => e.nombre))), "Programa");
+  fillSelect(els.dashFResponsable, porNombre(cartera.flatMap(ttNombresResp)), "Responsable");
+  fillSelect(els.dashFEstado, state.columnas.filter((c) => !c.esArchivado).sort((a, b) => a.orden - b.orden).map((c) => c.nombre), "Estado");
   fillSelect(els.dashFPrioridad, ["Alta", "Media", "Baja"], "Prioridad");
 }
 
@@ -2164,12 +2131,16 @@ function syncMultiSelect(el) {
   if (!wrap?.classList.contains("ms")) return;
   const vals = selVals(el);
   const ph = el.dataset.placeholder || "";
-  wrap.querySelector(".ms-label").textContent = vals.length === 1 ? vals[0] : ph;
+  // data-vacio: texto sin nada elegido cuando el nombre del filtro ya esta
+  // escrito arriba (Dashboard).
+  const vacio = el.dataset.vacio;
+  wrap.querySelector(".ms-label").textContent = vals.length === 1 ? vals[0] : !vals.length && vacio ? vacio : ph;
   const badge = wrap.querySelector(".ms-badge");
   badge.hidden = vals.length < 2;
   badge.textContent = vals.length;
   const trigger = wrap.querySelector(".ms-trigger");
   trigger.title = vals.length ? `${ph}: ${vals.join(", ")}` : ph;
+  if (vacio) trigger.setAttribute("aria-label", `${ph}: ${vals.join(", ") || vacio}`);
   trigger.disabled = el.options.length === 0;
   wrap.classList.toggle("has-value", vals.length > 0);
   renderMultiSelectChips(wrap.closest(".filter-pills"));
@@ -2214,26 +2185,8 @@ function tagColorMap() {
   return map;
 }
 
-// dashboardBaseTemas respeta responsable/estado/prioridad pero NO etiquetas
-// -- lo usa el grafico "Temas por etiqueta" para mostrar siempre el universo
-// completo de barras (atenuadas/resaltadas), en vez de hacer desaparecer las
-// etiquetas no seleccionadas apenas se activa una.
-function dashboardBaseTemas() {
-  return state.temas.filter(isTemaVisible).filter((t) => !t.esArchivado).filter((t) => {
-    if (dashFiltros.responsable.length && !dashFiltros.responsable.includes(t.responsable)) return false;
-    if (dashFiltros.estado.length && !dashFiltros.estado.includes(t.estado)) return false;
-    if (dashFiltros.prioridad.length && !dashFiltros.prioridad.includes(t.prioridad)) return false;
-    return true;
-  });
-}
-function dashboardFilteredTemas() {
-  return dashboardBaseTemas().filter((t) =>
-    !dashFiltros.etiquetas.length || (t.etiquetas || []).some((e) => dashFiltros.etiquetas.includes(e.nombre))
-  );
-}
-
-// Universo SIN ningun filtro de dashFiltros (solo visibilidad/archivado):
-// es lo unico que tiene sentido guardar como foto historica -- una foto
+// Cartera del Dashboard sin ningun filtro (solo visibilidad/archivado): es
+// tambien lo unico que tiene sentido guardar como foto historica -- una foto
 // por cada combinacion posible de filtros no tendria utilidad ninguna.
 function dashboardTrueBaseTemas() {
   return state.temas.filter(isTemaVisible).filter((t) => !t.esArchivado);
@@ -2277,13 +2230,6 @@ async function sincronizarFechaTema(tema) {
   }
 }
 
-// Temas abiertos con al menos un hito abierto ya vencido -- en el dashboard
-// se muestran como "Revisar tarjeta X - Hito vencido" (una alerta por tema,
-// no una por hito). El vencimiento propiamente dicho es solo el del tema.
-function temasConHitoVencido(temas) {
-  return temas.filter((t) => !esTemaFinalizado(t) && hitosDe(t).some((h) => h.estado !== "Cerrado" && daysUntil(h.fechaLimite) < 0));
-}
-
 function computeDashboardKpis(temas) {
   const today = fmtDate(new Date());
   const allHitos = temas.flatMap(hitosDe);
@@ -2297,22 +2243,6 @@ function computeDashboardKpis(temas) {
   const cerradosHistoricos = temasCerrados.length;
   const tiempoPromResolucion = avgResolutionDays(temas);
   return { activos, vencidosTemas, hitosVencidos, sinActividad, bloqueados, cerradosHoy, cerradosHistoricos, tiempoPromResolucion };
-}
-
-// Trae (una vez por pizarra, cacheado en kpiBaseline) la foto mas cercana
-// a 7 dias atras para poder comparar. Fire-and-forget: si todavia no
-// llego, el render actual sale sin flechas y este mismo fetch dispara un
-// renderDashboard() nuevo al resolver.
-async function ensureKpiBaselineLoaded() {
-  if (!state.currentPizarraId || kpiBaselinePizarraId === state.currentPizarraId) return;
-  kpiBaselinePizarraId = state.currentPizarraId;
-  try {
-    const hace7dias = sumarDias(fmtDate(new Date()), -7);
-    kpiBaseline = await pizarraApi.getKpiSnapshotBaseline(state.currentPizarraId, hace7dias);
-  } catch {
-    kpiBaseline = null;
-  }
-  renderDashboard();
 }
 
 // Guarda la foto de "hoy" (una sola vez por pizarra+dia+sesion). Sin
@@ -2330,29 +2260,6 @@ async function maybeSaveKpiSnapshot(pizarraId, kpisHoy) {
     // no critico: sin permiso de edicion en esta pizarra, o error de red.
   }
 }
-// Clic normal en un bloque del treemap: seleccion excluyente (reemplaza el
-// filtro por esa sola etiqueta; si ya era la unica seleccionada, la
-// deselecciona). Ctrl/Cmd + clic: suma/saca esa etiqueta del filtro
-// existente (OR entre las activas), igual que hacia el grafico de barras.
-function toggleDashTagFilter(nombre, additive) {
-  const idx = dashFiltros.etiquetas.indexOf(nombre);
-  if (additive) {
-    if (idx === -1) dashFiltros.etiquetas.push(nombre); else dashFiltros.etiquetas.splice(idx, 1);
-  } else {
-    dashFiltros.etiquetas = (idx === -1 || dashFiltros.etiquetas.length > 1) ? [nombre] : [];
-  }
-  renderDashboard();
-}
-
-// Quitar un chip especifico (boton "x"): siempre saca solo esa etiqueta,
-// sin importar el modo excluyente/aditivo de toggleDashTagFilter.
-function removeDashTagFilter(nombre) {
-  const idx = dashFiltros.etiquetas.indexOf(nombre);
-  if (idx === -1) return;
-  dashFiltros.etiquetas.splice(idx, 1);
-  renderDashboard();
-}
-
 // Buscador general (q ya en minusculas): datos del tema o de sus hitos.
 function temaCoincideBusqueda(t, q) {
   if (!q) return true;
@@ -2544,311 +2451,337 @@ function openMfaEnrollModal() {
 }
 
 // =========================================================
-// DASHBOARD
+// DASHBOARD — tablero de control de gestion
 // =========================================================
+// datosDashboard() calcula todo; renderDashboard() lo dibuja y el informe
+// (src/dashboardInforme.js) usa los mismos datos, asi pantalla, PDF y Excel
+// no pueden dar numeros distintos.
+
+// Los <select> son la unica fuente de los filtros. "Programa" = etiquetas.
+function dashSeleccion() {
+  return {
+    etiqueta: selVals(els.dashFPrograma), responsable: selVals(els.dashFResponsable),
+    estado: selVals(els.dashFEstado), prioridad: selVals(els.dashFPrioridad)
+  };
+}
+
+// `sin` deja afuera un filtro: los graficos de responsables y de etiquetas
+// muestran siempre todas sus barras (atenuadas las no elegidas), para poder
+// cambiar o sumar otra con un clic.
+function dashTemas(sin = "") {
+  const f = dashSeleccion();
+  const pasa = (clave, valores) => clave === sin || !f[clave].length || valores.some((v) => f[clave].includes(v));
+  return dashboardTrueBaseTemas().filter((t) =>
+    pasa("etiqueta", (t.etiquetas || []).map((e) => e.nombre)) && pasa("responsable", ttNombresResp(t)) &&
+    pasa("estado", [t.estado]) && pasa("prioridad", [t.prioridad]));
+}
+
+// Clic en una barra o en un estado: elige solo ese valor (o lo saca, si ya
+// era el unico). Con Ctrl/Cmd se suma o se saca de los ya elegidos.
+function dashAlternarFiltro(clave, valor, sumar) {
+  const sel = { etiqueta: els.dashFPrograma, responsable: els.dashFResponsable, estado: els.dashFEstado }[clave];
+  const actuales = selVals(sel);
+  const ya = actuales.includes(valor);
+  const nuevos = sumar
+    ? (ya ? actuales.filter((v) => v !== valor) : [...actuales, valor])
+    : (ya && actuales.length === 1 ? [] : [valor]);
+  [...sel.options].forEach((o) => (o.selected = nuevos.includes(o.value)));
+  syncMultiSelect(sel);
+  renderDashboard();
+}
+
+// Cuantos temas tienen cada valor. Un tema suma una vez por valor, aunque lo
+// tenga repetido.
+function dashContar(temas, valores) {
+  const m = new Map();
+  temas.forEach((t) => unique(valores(t)).forEach((v) => m.set(v, (m.get(v) || 0) + 1)));
+  return [...m].map(([nombre, cant]) => ({ nombre, cant }))
+    .sort((a, b) => b.cant - a.cant || a.nombre.localeCompare(b.nombre, "es"));
+}
+
+// Etiquetas: toda la cartera. Responsables: solo temas activos.
+function dashPorEtiqueta(temas) { return dashContar(temas, (t) => (t.etiquetas || []).map((e) => e.nombre)); }
+function dashPorResponsable(temas) {
+  return dashContar(temas.filter((t) => !esTemaFinalizado(t)), (t) => {
+    const nombres = ttNombresResp(t);
+    return nombres.length ? nombres : ["Sin responsable"];
+  });
+}
+
+// Cada hito cae en un solo grupo: primero si esta cumplido, despues por su
+// fecha y recien al final por su estado.
+const DASH_HITOS = [
+  { clave: "cumplidos", nombre: "Cumplidos", tono: "ok" }, { clave: "vencidos", nombre: "Vencidos", tono: "crit" },
+  { clave: "ejecucion", nombre: "En ejecución", tono: "info" }, { clave: "proximos", nombre: "Próximos a vencer", tono: "warn" },
+  { clave: "bloqueados", nombre: "Bloqueados", tono: "crit" }, { clave: "pendientes", nombre: "Pendientes", tono: "none" }
+];
+function dashGrupoHito(h) {
+  if (h.estado === "Cerrado") return "cumplidos";
+  const dias = h.fechaLimite ? daysUntil(h.fechaLimite) : Infinity;
+  if (dias < 0) return "vencidos";
+  if (dias <= 7) return "proximos";
+  if (h.estado === "Bloqueado") return "bloqueados";
+  return h.estado === "Pendiente" ? "pendientes" : "ejecucion";
+}
+
+function datosDashboard() {
+  const hoy = fmtDate(new Date());
+  const sel = dashSeleccion();
+  const temas = dashTemas();
+  const abierto = (t) => !esTemaFinalizado(t);
+  const activos = temas.filter(abierto);
+
+  const etiquetas = dashPorEtiqueta(dashTemas("etiqueta"));
+  const responsables = dashPorResponsable(dashTemas("responsable"));
+
+  const antiguedad = [["0 a 15 días", 15], ["16 a 30 días", 30], ["31 a 60 días", 60], ["61 a 90 días", 90], ["Más de 90 días", Infinity]]
+    .map(([nombre, hasta]) => ({ nombre, hasta, cant: 0 }));
+  const conInicio = activos.filter((t) => t.fechaInicio);
+  conInicio.forEach((t) => antiguedad.find((x) => daysBetween(t.fechaInicio, hoy) <= x.hasta).cant++);
+
+  // Semanas de lunes a domingo; la ultima es la actual.
+  const lunes = sumarDias(hoy, -((new Date(`${hoy}T00:00:00`).getDay() + 6) % 7));
+  const semanas = Array.from({ length: 8 }, (_, i) => {
+    const desde = sumarDias(lunes, 7 * (i - 7)), hasta = sumarDias(desde, 6);
+    const en = (f) => Boolean(f) && f >= desde && f <= hasta;
+    return { nombre: fmtDateFeed(desde), ingresados: temas.filter((t) => en(t.fechaInicio)).length, cerrados: temas.filter((t) => !abierto(t) && en(t.fechaCierre)).length };
+  });
+
+  const grupos = temas.flatMap(hitosDe).map(dashGrupoHito);
+  const hitos = DASH_HITOS.map((x) => ({ ...x, cant: grupos.filter((g) => g === x.clave).length }))
+    .filter((x) => x.cant || x.clave !== "bloqueados");
+
+  return {
+    hoy, sel, hitos, etiquetas, responsables, antiguedad, semanas,
+    pizarra: state.pizarraActual?.nombre || "",
+    total: temas.length, cartera: dashboardTrueBaseTemas().length,
+    kpis: computeDashboardKpis(temas),
+    alta: activos.filter((t) => t.prioridad === "Alta").length,
+    sinInicio: activos.length - conInicio.length,
+    estados: dashContar(activos, (t) => [t.estado]).map((e) => ({ ...e, texto: REPORT_ESTADO_DISPLAY[e.nombre] || e.nombre })),
+    totalHitos: grupos.length,
+    avance: activos.filter((t) => hitosDe(t).length).map((t) => {
+      const hechos = hitosDe(t).filter((h) => h.estado === "Cerrado").length, total = hitosDe(t).length;
+      return { id: t.id, nombre: t.nombre, hechos, total, pct: Math.round((hechos / total) * 100) };
+    }).sort((a, b) => b.pct - a.pct || b.total - a.total),
+    atencion: activos.filter((t) => daysUntil(t.fechaLimite) < 0)
+      .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
+      .map((t) => ({ tema: t, atraso: -daysUntil(t.fechaLimite) })),
+    actividad: temas.flatMap((t) => (t.historial || []).map((h) => ({ ...h, temaId: t.id, temaNombre: t.nombre })))
+      .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "")).slice(0, DASH_FILAS)
+  };
+}
+
+function dashPct(v, total, conDecimal = false) {
+  if (!total) return "0\u00a0%";
+  const n = ((v / total) * 100).toFixed(1).replace(".", ",");
+  return `${conDecimal ? n : n.replace(",0", "")}\u00a0%`; // espacio que no corta el renglon
+}
+function dashCant(n, uno, varios) { return `${n} ${n === 1 ? uno : varios}`; }
+
+// Primeras N barras y una ultima "Resto (n)". Las elegidas en el filtro se
+// muestran siempre, aunque caigan en el resto.
+function dashConResto(filas, elegidas, max = DASH_BARRAS) {
+  if (filas.length <= max + 1) return { filas, resto: [] };
+  const resto = filas.slice(max).filter((f) => !elegidas.includes(f.nombre));
+  const visibles = filas.filter((f) => !resto.includes(f));
+  return { filas: resto.length ? [...visibles, { nombre: `Resto (${resto.length})`, cant: sum(resto.map((f) => f.cant)), esResto: true }] : visibles, resto };
+}
+
+function dashBarrasHtml(clave, filas, elegidas) {
+  if (!filas.length) return `<p class="dg-vacio">Sin temas para mostrar.</p>`;
+  const max = Math.max(...filas.map((f) => f.cant));
+  return `<div class="dg-barras">${filas.map((f) => {
+    const fija = f.esResto || f.nombre === "Sin responsable";
+    const color = fija ? "resto" : f.nombre.toLowerCase() === "procrear" ? "procrear" : "blue";
+    const cuerpo = `<span class="dg-barra-n">${escHtml(f.nombre)}</span><span class="dg-barra-t"><i style="width:calc((100% - 34px) * ${(f.cant / max).toFixed(4)});background:var(--dg-${color})"></i><b>${f.cant}</b></span>`;
+    const atenuada = elegidas.length && !elegidas.includes(f.nombre) ? " atenuada" : "";
+    return fija
+      ? `<div class="dg-barra${atenuada}">${cuerpo}</div>`
+      : `<button type="button" class="dg-barra${atenuada}" data-foco="${clave}:${escHtml(f.nombre)}" data-dash-filtro="${clave}" data-valor="${escHtml(f.nombre)}" aria-pressed="${elegidas.includes(f.nombre)}" title="${escHtml(f.nombre)}: ${dashCant(f.cant, "tema", "temas")}. Clic para filtrar; Ctrl + clic para sumar.">${cuerpo}</button>`;
+  }).join("")}</div>`;
+}
+
+function dashColorEstado(nombre) {
+  if (DASH_ESTADO_TONO[nombre]) return `var(--dg-${DASH_ESTADO_TONO[nombre]})`;
+  const col = state.columnas.find((c) => c.nombre === nombre);
+  return col ? columnaColorHex(col.color) : "var(--dg-none)";
+}
+
+function dashTemaHtml(id, nombre, clase) {
+  return `<button type="button" class="dg-enlace ${clase}" data-foco="tema:${id}" data-tema="${id}" title="${escHtml(nombre)}">${escHtml(nombre)}</button>`;
+}
+
+// "Ver todos (n)" / "Ver menos" al pie de una lista recortada.
+function dashMasHtml(lista, total) {
+  if (total <= DASH_FILAS) return "";
+  return `<button type="button" class="dg-enlace dg-mas" data-foco="mas:${lista}" data-dash-mas="${lista}" aria-expanded="${dashAbiertas.has(lista)}">${dashAbiertas.has(lista) ? "Ver menos" : `Ver todos (${total})`}</button>`;
+}
+
 function renderDashboard() {
-  // Filtros propios del dashboard (dashFiltros): independientes de los de
-  // Agenda. dashboardBaseTemas ya excluye archivados/no-visibles y respeta
-  // responsable/estado/prioridad; dashboardFilteredTemas suma etiquetas
-  // encima. "base" (sin etiquetas) alimenta el grafico de etiquetas, que
-  // siempre muestra el universo completo -- "temas" (con todo aplicado)
-  // alimenta el resto.
-  const base = dashboardBaseTemas();
-  const temas = dashboardFilteredTemas();
-  const today = fmtDate(new Date());
-  const allHitos = temas.flatMap((t) => hitosDe(t).map((h) => ({ ...h, temaId: t.id, temaNombre: t.nombre })));
+  if (!els.dash) return;
+  // El contenido se redibuja entero: se guarda que boton tenia el foco.
+  const foco = document.activeElement?.closest?.("#view-dashboard [data-foco]")?.dataset.foco;
+  const d = datosDashboard();
+  const { activos, cerradosHistoricos: cerrados, vencidosTemas: vencidos, bloqueados, sinActividad, tiempoPromResolucion } = d.kpis;
 
-  els.dashTagChips.innerHTML = dashFiltros.etiquetas.map((nombre) => {
-    const { bg, text } = resolveTagColor(tagColorMap().get(nombre) || nombre);
-    return `<span class="etiqueta-chip" style="background:${bg};color:${text}">${escHtml(nombre)}<button type="button" class="etiqueta-chip-remove" data-dash-tag-remove="${escHtml(nombre)}" aria-label="Quitar filtro">${icon("cerrar", 12)}</button></span>`;
-  }).join("");
-  els.dashTagChips.querySelectorAll("[data-dash-tag-remove]").forEach((btn) =>
-    btn.addEventListener("click", () => removeDashTagFilter(btn.dataset.dashTagRemove)));
-  const totalVisible = state.temas.filter(isTemaVisible).filter((t) => !t.esArchivado).length;
-  els.dashCount.textContent = temas.length;
-  els.dashCountSub.textContent = dashFiltros.etiquetas.length
-    ? `filtrando por: ${dashFiltros.etiquetas.join(", ")}`
-    : `de ${totalVisible} en total`;
+  // Foto diaria de indicadores: siempre del tablero completo, sin filtros.
+  if (state.currentPizarraId) maybeSaveKpiSnapshot(state.currentPizarraId, computeDashboardKpis(dashboardTrueBaseTemas()));
 
-  const { activos, vencidosTemas, sinActividad, bloqueados, cerradosHoy, cerradosHistoricos, tiempoPromResolucion } =
-    computeDashboardKpis(temas);
+  const corte = `${fmtDateFeed(d.hoy)} ${d.hoy.slice(0, 4)}`;
+  $("dgPizarra").textContent = d.pizarra;
+  $("dgCorte").textContent = `Corte: ${corte} · Fuente: Notby`;
+  $("dgTema").textContent = getDark() ? "Modo claro" : "Modo oscuro";
+  $("dgCuenta").textContent = `Mostrando ${d.total} de ${dashCant(d.cartera, "tema", "temas")}`;
+  els.dashClearFilters.disabled = !Object.values(d.sel).some((v) => v.length);
 
-  // La foto historica y la flecha de avance son siempre sobre el tablero
-  // COMPLETO (sin dashFiltros) -- con un filtro activo no hay foto
-  // comparable, asi que se omite la flecha en vez de comparar cosas
-  // distintas.
-  if (state.currentPizarraId) {
-    ensureKpiBaselineLoaded();
-    maybeSaveKpiSnapshot(state.currentPizarraId, computeDashboardKpis(dashboardTrueBaseTemas()));
-  }
-  const hasAnyDashFiltro = Boolean(dashFiltros.responsable.length || dashFiltros.estado.length || dashFiltros.prioridad.length || dashFiltros.etiquetas.length);
-  const showAvance = !hasAnyDashFiltro && Boolean(kpiBaseline);
-  const avanza = (actual, key) => showAvance && kpiBaseline[key] != null && actual < kpiBaseline[key];
+  const kpi = (rotulo, valor, detalle, barra, tono = "blue") => `
+    <article class="dg-card dg-kpi"><span class="dg-lbl">${rotulo}</span><span class="dg-kpi-v">${valor}</span><span class="dg-kpi-s">${detalle}</span>${
+      barra ? `<span class="dg-pista"><i style="width:${barra[1] ? ((barra[0] / barra[1]) * 100).toFixed(1) : 0}%;background:var(--dg-${tono})"></i></span>` : ""}</article>`;
+  $("dgKpis").innerHTML = [
+    kpi("Total de temas", d.total, Object.values(d.sel).some((v) => v.length) ? "Con los filtros" : "Cartera total"),
+    kpi("Temas activos", activos, `${dashPct(activos, d.total)} del total`, [activos, d.total]),
+    kpi("Temas cerrados", cerrados, `${dashPct(cerrados, d.total)} del total`, [cerrados, d.total]),
+    kpi("Vencidos", vencidos, `${dashPct(vencidos, activos)} de los activos`, [vencidos, activos], "crit"),
+    kpi("Bloqueados", bloqueados, `${dashPct(bloqueados, activos)} de los activos`, [bloqueados, activos], "crit"),
+    kpi("Sin actividad", sinActividad, `Más de 14 días · ${dashPct(sinActividad, activos)}`, [sinActividad, activos]),
+    kpi("Prioridad alta", d.alta, `${dashPct(d.alta, activos)} de los activos`, [d.alta, activos]),
+    kpi("Tiempo de resolución", cerrados ? `${tiempoPromResolucion}<small>${tiempoPromResolucion === 1 ? "día" : "días"}</small>` : "—", cerrados ? "Promedio" : "Sin temas cerrados")
+  ].join("");
 
-  const kpis = [
-    { label: "Temas activos",       val: activos,       tone: "" },
-    { label: "Temas vencidos",      val: vencidosTemas, tone: vencidosTemas ? "down" : "", avance: avanza(vencidosTemas, "vencidosTemas") },
-    { label: "Sin actividad 14d",   val: sinActividad,  tone: sinActividad ? "down" : "", avance: avanza(sinActividad, "sinActividad") },
-    { label: "Bloqueados",          val: bloqueados,    tone: bloqueados ? "down" : "", avance: avanza(bloqueados, "bloqueados") },
-    { label: "Cerrados hoy",        val: cerradosHoy,   tone: cerradosHoy ? "up" : "", sub: `Historico: ${cerradosHistoricos}` },
-    { label: "Tiempo prom. resolución", val: `${tiempoPromResolucion}d`, tone: "", avance: avanza(tiempoPromResolucion, "tiempoPromResolucion") }
-  ];
+  $("dgEstado").innerHTML = `
+    <div class="dg-total">${activos}<small>${activos === 1 ? "tema activo" : "temas activos"}</small></div>
+    ${activos ? `<div class="dg-apilada" aria-hidden="true">${d.estados.map((e) => `<span style="width:${((e.cant / activos) * 100).toFixed(2)}%;background:${dashColorEstado(e.nombre)}" title="${escHtml(e.texto)}: ${e.cant}"></span>`).join("")}</div>
+    <table><thead><tr><th>Estado</th><th class="dg-r">Temas</th><th class="dg-r">% de los activos</th></tr></thead><tbody>${d.estados.map((e) => `
+      <tr><td><button type="button" class="dg-enlace" data-foco="estado:${escHtml(e.nombre)}" data-dash-filtro="estado" data-valor="${escHtml(e.nombre)}" title="Filtrar por este estado"><span class="dg-muestra" style="background:${dashColorEstado(e.nombre)}"></span>${escHtml(e.texto)}</button></td><td class="dg-r">${e.cant}</td><td class="dg-r">${dashPct(e.cant, activos)}</td></tr>`).join("")}
+    </tbody></table>` : ""}`;
 
-  els.kpiRow.innerHTML = kpis.map((k) => `
-    <article class="kpi">
-      <small>${k.label}</small>
-      <strong>${k.val}</strong>
-      <span class="delta ${k.tone || ""}">
-        ${k.avance ? `<span class="kpi-avance" title="Mejoro respecto a hace 7 dias">${icon("flechaAvance", 12)}</span>` : ""}
-        ${k.tone === "down" ? "Atencion" : k.tone === "up" ? "Activo" : "Estable"}
-      </span>
-      ${k.sub ? `<span class="kpi-sub">${k.sub}</span>` : ""}
-    </article>
-  `).join("");
+  $("dgResponsables").innerHTML = dashBarrasHtml("responsable", dashConResto(d.responsables, d.sel.responsable).filas, d.sel.responsable);
+  const etq = dashConResto(d.etiquetas, d.sel.etiqueta);
+  $("dgEtiquetas").innerHTML = dashBarrasHtml("etiqueta", etq.filas, d.sel.etiqueta);
 
-  // Donuts — solo temas activos (no cerrados)
-  const temasActivos = temas.filter((t) => !esTemaFinalizado(t));
-  const byResp = countBy(temasActivos, "responsable");
-  const byEstado = countBy(temasActivos, "estado");
-  const columnasOrdenNombres = state.columnas.slice().sort((a, b) => a.orden - b.orden).map((c) => c.nombre);
-  renderDonut(els.donutResp, byResp, RESP_PALETTE, "donutResp", els.legendResp);
-  renderDonut(els.donutEstado, byEstado, columnasOrdenNombres.map((s) => STATE_COLORS[s] || "#94a3b8"), "donutEstado", els.legendEstado, columnasOrdenNombres);
-  els.donutRespTotal.textContent = sum(Object.values(byResp));
-  els.donutEstadoTotal.textContent = sum(Object.values(byEstado));
+  const ALTO = 136;
+  const maxAnt = Math.max(1, ...d.antiguedad.map((x) => x.cant));
+  $("dgAntiguedad").innerHTML = `<div class="dg-cols">${d.antiguedad.map((x) => `<div><span class="dg-val">${x.cant} · ${dashPct(x.cant, activos, true)}</span><i style="height:${((x.cant / maxAnt) * ALTO).toFixed(1)}px;background:var(--dg-blue)"></i></div>`).join("")}</div>
+    <div class="dg-ejes">${d.antiguedad.map((x) => `<span>${x.nombre}</span>`).join("")}</div>`;
+  const maxSem = Math.max(1, ...d.semanas.flatMap((s) => [s.ingresados, s.cerrados]));
+  const col = (v, color) => `<span><span class="dg-val">${v}</span><i style="height:${((v / maxSem) * ALTO).toFixed(1)}px;background:var(--dg-${color})"></i></span>`;
+  $("dgSemanas").innerHTML = `<div class="dg-cols">${d.semanas.map((s) => `<div title="Semana del ${s.nombre}: ${dashCant(s.ingresados, "ingresado", "ingresados")}, ${dashCant(s.cerrados, "cerrado", "cerrados")}"><span class="dg-par">${col(s.ingresados, "navy")}${col(s.cerrados, "blue")}</span></div>`).join("")}</div>
+    <div class="dg-ejes dg-fechas">${d.semanas.map((s) => `<span>${s.nombre}</span>`).join("")}</div>
+    <div class="dg-leyenda"><span><span class="dg-muestra" style="background:var(--dg-navy)"></span>Ingresados</span><span><span class="dg-muestra" style="background:var(--dg-blue)"></span>Cerrados</span></div>`;
 
-  const byPrioridad = countBy(temasActivos, "prioridad");
-  renderDonut(els.donutPrioridad, byPrioridad, ["Alta", "Media", "Baja"].map((p) => PRIORIDAD_COLORS[p]), "donutPrioridad", els.legendPrioridad, ["Alta", "Media", "Baja"]);
-  els.donutPrioridadTotal.textContent = sum(Object.values(byPrioridad));
+  $("dgHitos").innerHTML = `<table><thead><tr><th>Estado</th><th class="dg-r">Hitos</th><th class="dg-r">%</th></tr></thead><tbody>${d.hitos.map((h) => `
+    <tr><td><span class="dg-pill dg-${h.tono}">${h.nombre}</span></td><td class="dg-r">${h.cant}</td><td class="dg-r">${dashPct(h.cant, d.totalHitos)}</td></tr>`).join("")}
+    <tr class="dg-fila-total"><td>Total</td><td class="dg-r">${d.totalHitos}</td><td class="dg-r">${d.totalHitos ? "100 %" : "0 %"}</td></tr></tbody></table>`;
+  $("dgAvance").innerHTML = d.avance.length
+    ? `<div class="dg-avance${dashAbiertas.has("avance") ? " dg-abierta" : ""}">${(dashAbiertas.has("avance") ? d.avance : d.avance.slice(0, DASH_FILAS)).map((x) => `
+      <div class="dg-avance-f">${dashTemaHtml(x.id, x.nombre, "dg-2lineas")}<span class="dg-pista" title="${x.hechos} de ${x.total} hitos cumplidos"><i style="width:${x.pct}%;background:var(--dg-blue)"></i></span><b>${x.pct} %</b></div>`).join("")}</div>${dashMasHtml("avance", d.avance.length)}`
+    : `<p class="dg-vacio">Sin temas activos con hitos.</p>`;
 
-  renderTagsChart(base);
-  renderTrendChart(temas);
+  $("dgExcel").disabled = !d.atencion.length;
+  $("dgAtencion").innerHTML = d.atencion.length
+    ? `<div${dashAbiertas.has("atencion") ? ` class="dg-abierta"` : ""}><table><thead><tr><th>Tema</th><th class="dg-col-resp">Responsable</th><th class="dg-r">Vencimiento</th><th class="dg-r">Atraso</th></tr></thead><tbody>${(dashAbiertas.has("atencion") ? d.atencion : d.atencion.slice(0, DASH_FILAS)).map(({ tema: t, atraso }) => `
+      <tr><td><b style="font-weight:600">${dashTemaHtml(t.id, t.nombre, "dg-2lineas")}</b><span class="dg-resp-movil">${escHtml(unique(ttNombresResp(t)).join(" / ") || "Sin responsable")}</span></td><td class="dg-col-resp">${unique(ttNombresResp(t)).map(escHtml).join("&nbsp;/<br>") || "Sin responsable"}</td><td class="dg-r">${fmtDateNice(t.fechaLimite)}</td><td class="dg-r"><span class="dg-pill dg-${atraso > 7 ? "crit" : "warn"}">${dashCant(atraso, "día", "días")}</span></td></tr>`).join("")}</tbody></table></div>${dashMasHtml("atencion", d.atencion.length)}`
+    : `<p class="dg-vacio">No hay temas vencidos.</p>`;
 
-  // Semaforo: solo vencimientos de temas (los hitos vencidos se avisan en
-  // "Requieren atencion" como "Revisar tarjeta X - Hito vencido").
-  const activosTemas = temas.filter((t) => !esTemaFinalizado(t)).map((t) => ({ id: t.id, nombre: t.nombre, responsable: t.responsable, fechaLimite: t.fechaLimite, dias: daysUntil(t.fechaLimite), tipo: "Tema" }));
-  const semItems = activosTemas.filter((x) => x.fechaLimite && x.dias <= 7).map((x) => ({
-    ...x,
-    level: x.dias < 0 ? "red" : x.dias <= 3 ? "orange" : "yellow",
-    when: x.dias < 0 ? `Vencido ${Math.abs(x.dias)}d` : x.dias === 0 ? "Vence hoy" : `${x.dias}d`
-  })).sort((a, b) => a.dias - b.dias).slice(0, 8);
+  $("dgActividad").innerHTML = d.actividad.length
+    ? `<table><thead><tr><th>Fecha</th><th>Actividad</th><th>Tema</th></tr></thead><tbody>${d.actividad.map((ev) => `
+      <tr title="${escHtml(ev.by)}"><td>${fmtDateNice(ev.at)}</td><td>${escHtml(ev.event).replace(/\bH-\d+-\d+\b/g, `<span class="dg-mono">$&</span>`)}</td><td>${dashTemaHtml(ev.temaId, ev.temaNombre, "dg-azul dg-2lineas")}</td></tr>`).join("")}</tbody></table>`
+    : `<p class="dg-vacio">Sin actividad registrada.</p>`;
 
-  els.semaforoList.innerHTML = semItems.length
-    ? semItems.map((x) => `
-      <div class="sem-item sem-${x.level}" data-tema="${x.id}">
-        <div class="bar"></div>
-        <div>
-          <div class="nombre">${x.tipo === "Hito" ? '<span class="tipo-badge tipo-hito" title="Hito">◆</span>' : '<span class="tipo-badge tipo-tema" title="Tema">■</span>'} ${escHtml(x.nombre)}</div>
-          <div class="meta">${x.id} · ${respDisplay(x.responsable)} · ${fmtDateNice(x.fechaLimite)}</div>
-        </div>
-        <span class="when">${x.when}</span>
-      </div>`).join("")
-    : `<p style="color:var(--muted)">Sin vencimientos en los próximos 7 días.</p>`;
+  const resumen = dashResumen(d);
+  $("dgResumen").innerHTML = resumen.parrafos.map((p) => `<p>${p.map((x) => (Array.isArray(x) ? `<b>${escHtml(x[0])}</b>` : escHtml(x))).join("")}</p>`).join("");
+  $("dgAcciones").innerHTML = resumen.acciones.map((a) => `<li>${escHtml(a)}</li>`).join("");
+  $("dgNota").textContent = dashNota(d, etq.resto, corte);
 
-  els.semaforoList.querySelectorAll("[data-tema]").forEach((n) =>
-    n.addEventListener("click", () => openTemaFormById(n.dataset.tema))
-  );
-
-  // Activity feed — últimos 8 eventos del historial global
-  const feedEl = $("activityFeed");
-  if (feedEl) {
-    const allEvents = temas.flatMap((t) =>
-      (t.historial || []).map((h) => ({ ...h, temaId: t.id, temaNombre: t.nombre }))
-    ).sort((a, b) => (b.at || "").localeCompare(a.at || "")).slice(0, 8);
-
-    feedEl.innerHTML = allEvents.length
-      ? allEvents.map((ev) => `
-        <div class="feed-row" data-tema="${ev.temaId}">
-          <span class="feed-date">${fmtDateFeed(ev.at)}</span>
-          <span class="feed-user">${escHtml(ev.by || "sistema")}</span>
-          <span class="feed-event">${escHtml(ev.event)}</span>
-          <span class="feed-tema">→ ${escHtml(ev.temaNombre)}</span>
-        </div>`).join("")
-      : `<p style="color:var(--muted);padding:12px 0">Sin actividad registrada.</p>`;
-
-    feedEl.querySelectorAll("[data-tema]").forEach((row) =>
-      row.addEventListener("click", () => openTemaFormById(row.dataset.tema))
-    );
-  }
-
-  // Alertas resumen lateral
-  const alerts = buildAlerts(temas).sort((a, b) => b.nivel - a.nivel);
-  const nivelIcon = { 4: icon("alerta"), 3: icon("alerta"), 2: icon("circulo"), 1: icon("circulo") };
-  const nivelClass = { 4: "rojo", 3: "naranja", 2: "amarillo", 1: "amarillo" };
-  els.alertList.innerHTML = alerts.slice(0, 5).map((a) => `
-    <div class="alert-item lvl-${nivelClass[a.nivel]}">
-      <div class="icon">${nivelIcon[a.nivel]}</div>
-      <div>
-        <div class="title">${a.esHito ? '<span class="tipo-badge tipo-hito" title="Hito">◆</span>' : '<span class="tipo-badge tipo-tema" title="Tema">■</span>'} ${escHtml(a.tema)}</div>
-        <div class="meta">${respDisplay(a.responsable)} · ${a.expediente || "Sin expediente"} · vto ${fmtDateNice(a.fechaLimite)}</div>
-      </div>
-    </div>`).join("") || `<p style="color:var(--muted)">Sin alertas activas.</p>`;
-
-  // Requieren atencion
-  const atencion = [
-    ...temas.filter((t) => !esTemaFinalizado(t) && daysUntil(t.fechaLimite) < 0).map((t) => ({ id: t.id, nombre: t.nombre, motivo: "Vencido", tone: "red", esHito: false })),
-    ...temasConHitoVencido(temas).map((t) => ({ id: t.id, nombre: `Revisar tarjeta ${t.nombre} - Hito vencido`, motivo: "Hito vencido", tone: "red", esHito: true })),
-    ...temas.filter((t) => t.estado === "Bloqueado").map((t) => ({ id: t.id, nombre: t.nombre, motivo: "Bloqueado", tone: "orange", esHito: false })),
-    ...temas.filter((t) => !esTemaFinalizado(t) && daysBetween(t.ultimaActualizacion, today) > 14).map((t) => ({ id: t.id, nombre: t.nombre, motivo: "Sin actividad 14d", tone: "yellow", esHito: false })),
-    ...allHitos.filter((h) => h.estado === "Bloqueado").map((h) => ({ id: h.temaId, nombre: h.nombre, motivo: "Hito bloqueado", tone: "orange", esHito: true }))
-  ].slice(0, 8);
-
-  if (els.atencionList) {
-    els.atencionList.innerHTML = atencion.length
-      ? atencion.map((x) => `
-        <div class="atencion-item" data-tema="${x.id}">
-          <span class="atencion-dot dot-${x.tone}"></span>
-          <div>
-            <div class="atencion-nombre">${x.esHito ? '<span class="tipo-badge tipo-hito" title="Hito">◆</span>' : '<span class="tipo-badge tipo-tema" title="Tema">■</span>'} ${escHtml(x.nombre)}</div>
-            <div class="atencion-meta">${x.id} · ${x.motivo}</div>
-          </div>
-        </div>`).join("")
-      : `<p style="color:var(--muted)">Sin temas que requieran atencion.</p>`;
-
-    els.atencionList.querySelectorAll("[data-tema]").forEach((n) =>
-      n.addEventListener("click", () => openTemaFormById(n.dataset.tema))
-    );
-  }
+  if (foco) els.dash.querySelector(`[data-foco="${CSS.escape(foco)}"]`)?.focus({ preventScroll: true });
 }
 
-// =========================================================
-// Donut chart helper
-// =========================================================
-function renderDonut(canvas, data, palette, key, legendEl, fixedOrder = null) {
-  const labels = fixedOrder ? fixedOrder.filter((l) => data[l] != null) : Object.keys(data);
-  const values = labels.map((l) => data[l] || 0);
-  const colors = labels.map((_, i) => palette[i % palette.length]);
-  const total = sum(values) || 1;
-  const dark = getDark();
-  if (charts[key]) charts[key].destroy();
-  charts[key] = new Chart(canvas, {
-    type: "doughnut",
-    data: { labels, datasets: [{ data: values, backgroundColor: colors, borderWidth: 0 }] },
-    options: {
-      cutout: "70%",
-      maintainAspectRatio: false,
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          enabled: true,
-          backgroundColor: dark ? "#334155" : "rgba(15,23,42,0.92)",
-          titleColor: dark ? "#e2e8f0" : "#ffffff",
-          bodyColor: dark ? "#94a3b8" : "rgba(255,255,255,0.78)",
-          borderColor: dark ? "#475569" : "rgba(255,255,255,0.1)",
-          borderWidth: 1
-        }
-      }
+// Textos del resumen: lo que va en negrita es un array de un elemento.
+function dashResumen(d) {
+  const { activos, cerradosHistoricos: cerrados, vencidosTemas: vencidos, bloqueados, sinActividad } = d.kpis;
+  const fecha = new Date(`${d.hoy}T00:00:00`).toLocaleDateString("es-AR", { day: "numeric", month: "long", year: "numeric" });
+  const filtrado = Object.values(d.sel).some((v) => v.length) ? " con los filtros elegidos" : "";
+  const parrafos = [[`Al ${fecha} se ${d.total === 1 ? "registra" : "registran"} `, [dashCant(d.total, "tema", "temas")], `${filtrado}, de los cuales `,
+    [dashCant(activos, "permanece activo", "permanecen activos")], ` y ${dashCant(cerrados, "se encuentra cerrado", "se encuentran cerrados")}.`]];
+  if (activos) {
+    parrafos.push(["El ", [dashPct(vencidos, activos)], " de los temas activos presenta vencimientos, el ", [dashPct(bloqueados, activos)],
+      " se encuentra bloqueado y el ", [dashPct(sinActividad, activos)], " registra más de 14 días sin actividad."]);
+    const primera = d.etiquetas[0];
+    parrafos.push([...(primera && !d.sel.etiqueta.length ? [`${primera.nombre} concentra la mayor cantidad de temas etiquetados, con ${dashCant(primera.cant, "registro", "registros")}. Asimismo, se `] : ["Se "]),
+      d.alta === 1 ? "identifica " : "identifican ", [`${dashCant(d.alta, "tema", "temas")} de prioridad alta`], "."]);
+  }
+  const acciones = [
+    bloqueados && (bloqueados === 1 ? "Revisar el motivo de bloqueo del tema bloqueado." : `Revisar los motivos de bloqueo de los ${bloqueados} temas.`),
+    sinActividad && (sinActividad === 1 ? "Actualizar el tema sin actividad." : `Actualizar los ${sinActividad} temas sin actividad.`),
+    vencidos && "Priorizar los vencimientos de mayor antigüedad.",
+    (bloqueados || vencidos) && "Identificar los temas que requieren intervención de las autoridades."
+  ].filter(Boolean);
+  return { parrafos, acciones: acciones.length ? acciones : ["Sin acciones pendientes."] };
+}
+
+function dashNota(d, resto, corte) {
+  return [
+    `Activos y cerrados se calculan sobre ${d.total === 1 ? "el único tema" : `los ${d.total} temas`} de la cartera, sin los archivados; vencidos, bloqueados, sin actividad, prioridad alta, antigüedad y temas por responsable, sobre ${d.kpis.activos === 1 ? "el activo" : `los ${d.kpis.activos} activos`}; temas por etiqueta, sobre toda la cartera.`,
+    "Un tema puede tener más de un responsable y más de una etiqueta: por eso esos dos gráficos pueden sumar más que la cartera.",
+    "La antigüedad y los ingresos usan la fecha de inicio del tema; los cierres, su fecha de cierre. Las semanas van de lunes a domingo.",
+    "Un hito está próximo a vencer cuando le quedan 7 días o menos; en ejecución incluye los que están en curso y en revisión.",
+    d.sinInicio ? `${dashCant(d.sinInicio, "tema activo no tiene", "temas activos no tienen")} fecha de inicio y no ${d.sinInicio === 1 ? "entra" : "entran"} en la antigüedad.` : "",
+    resto.length ? `Resto (${resto.length}): ${resto.map((r) => `${r.nombre} ${r.cant}`).join(", ")}.` : "",
+    `Fuente: Notby, al ${corte}.`
+  ].filter(Boolean).join(" ");
+}
+
+function bindDashboard() {
+  const filtros = [els.dashFPrograma, els.dashFResponsable, els.dashFEstado, els.dashFPrioridad];
+  filtros.forEach((s) => s.addEventListener("change", renderDashboard));
+  els.dashClearFilters.addEventListener("click", () => { filtros.forEach(clearSel); renderDashboard(); });
+  $("dgTema").addEventListener("click", alternarModoOscuro);
+
+  els.dash.addEventListener("click", (e) => {
+    const filtro = e.target.closest("[data-dash-filtro]");
+    if (filtro) return dashAlternarFiltro(filtro.dataset.dashFiltro, filtro.dataset.valor, e.ctrlKey || e.metaKey);
+    const mas = e.target.closest("[data-dash-mas]");
+    if (mas) {
+      const lista = mas.dataset.dashMas;
+      dashAbiertas.has(lista) ? dashAbiertas.delete(lista) : dashAbiertas.add(lista);
+      return renderDashboard();
     }
+    const tema = e.target.closest("[data-tema]");
+    if (tema) openTemaFormById(tema.dataset.tema);
   });
-  legendEl.innerHTML = labels.map((l, i) => `
-    <li>
-      <i style="background:${colors[i]}"></i>
-      <span>${escHtml(l)}</span>
-      <span class="pct">${values[i]}</span>
-      <span class="pct">${Math.round((values[i] / total) * 100)}%</span>
-    </li>`).join("");
-}
 
-// Barra horizontal clickeable: recibe "base" (respeta responsable/estado/
-// prioridad del dashboard pero no las etiquetas activas, ver
-// dashboardBaseTemas) para mostrar siempre el universo completo de
-// etiquetas -- las activas quedan resaltadas con borde, el resto atenuadas
-// (fondo + alfa "35" en hex), nunca ocultas. Click en una barra togglea esa
-// etiqueta en dashFiltros.etiquetas (OR entre las activas).
-function renderTagsChart(baseTemas) {
-  const colorMap = tagColorMap();
-  const counts = new Map();
-  baseTemas.forEach((t) => (t.etiquetas || []).forEach((e) => counts.set(e.nombre, (counts.get(e.nombre) || 0) + 1)));
-  const ordered = [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  const dark = getDark();
-  const hasActive = dashFiltros.etiquetas.length > 0;
-  if (charts.tags) charts.tags.destroy();
-  if (!ordered.length) { els.tagsChart.getContext("2d").clearRect(0, 0, els.tagsChart.width, els.tagsChart.height); return; }
-  charts.tags = new Chart(els.tagsChart, {
-    type: "treemap",
-    data: {
-      datasets: [{
-        tree: ordered.map(([nombre, count]) => ({ nombre, count })),
-        key: "count",
-        groups: ["nombre"],
-        backgroundColor: (ctx) => {
-          if (!ctx.raw) return "transparent";
-          const nombre = ctx.raw.g;
-          const { bg } = resolveTagColor(colorMap.get(nombre) || nombre);
-          return !hasActive || dashFiltros.etiquetas.includes(nombre) ? bg : bg + "35";
-        },
-        borderColor: (ctx) => {
-          if (!ctx.raw) return "transparent";
-          return dashFiltros.etiquetas.includes(ctx.raw.g) ? (dark ? "#e2e8f0" : "#18181B") : "transparent";
-        },
-        borderWidth: (ctx) => (ctx.raw && dashFiltros.etiquetas.includes(ctx.raw.g) ? 2 : 1),
-        spacing: 1,
-        labels: {
-          display: true,
-          align: "center",
-          color: (ctx) => {
-            if (!ctx.raw) return "#fff";
-            const { text } = resolveTagColor(colorMap.get(ctx.raw.g) || ctx.raw.g);
-            return text;
-          },
-          font: { size: 12, weight: "600" },
-          formatter: (ctx) => [ctx.raw.g, `${ctx.raw.v} temas`]
-        }
-      }]
-    },
-    options: {
-      maintainAspectRatio: false,
-      onClick: (evt, elements) => {
-        if (!elements.length) return;
-        const point = charts.tags.data.datasets[0].data[elements[0].index];
-        const nombre = point && point.g;
-        if (!nombre) return;
-        const additive = Boolean(evt.native && (evt.native.ctrlKey || evt.native.metaKey));
-        toggleDashTagFilter(nombre, additive);
-      },
-      onHover: (evt, elements) => { evt.native.target.style.cursor = elements.length ? "pointer" : "default"; },
-      plugins: {
-        legend: { display: false },
-        tooltip: {
-          backgroundColor: dark ? "#334155" : "rgba(15,23,42,0.92)",
-          titleColor: dark ? "#e2e8f0" : "#ffffff",
-          bodyColor: dark ? "#94a3b8" : "rgba(255,255,255,0.78)",
-          callbacks: {
-            title: (items) => items[0]?.raw?.g || "",
-            label: (c) => `${c.raw.v} temas`
-          }
-        }
-      }
-    }
+  const exportar = (boton, armar) => boton.addEventListener("click", async () => {
+    boton.disabled = true;
+    await withBusy(armar);
+    boton.disabled = false;
+  });
+  exportar($("dgInforme"), async () => {
+    const d = datosDashboard();
+    // En el informe no hay barras atenuadas: cuenta solo lo filtrado.
+    const etq = dashConResto(dashPorEtiqueta(dashTemas()), []);
+    const corte = `${fmtDateFeed(d.hoy)} ${d.hoy.slice(0, 4)}`;
+    download(`informe-control-de-gestion-${d.hoy}.pdf`, await informeDashboardPdf({
+      ...d, corte, pct: dashPct, resumen: dashResumen(d), nota: dashNota(d, etq.resto, corte), filasEtiqueta: etq.filas,
+      filasResponsable: dashConResto(dashPorResponsable(dashTemas()), []).filas,
+      atencion: dashFilasAtencion(d), actividad: d.actividad.map((ev) => [fmtDateNice(ev.at), ev.event, ev.temaNombre]),
+      generado: fmtDateTimeNice(new Date().toISOString()),
+      filtros: [["Programa", d.sel.etiqueta], ["Responsable", d.sel.responsable], ["Estado", d.sel.estado], ["Prioridad", d.sel.prioridad]]
+        .filter(([, v]) => v.length).map(([n, v]) => `${n}: ${v.join(", ")}`).join(" · ") || "ninguno"
+    }), "application/pdf");
+  });
+  exportar($("dgExcel"), async () => {
+    const d = datosDashboard();
+    download(`temas-que-requieren-atencion-${d.hoy}.xlsx`, await excelAtencion(dashFilasAtencion(d)), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   });
 }
 
-// Cierres por semana, ultimas 8 semanas (incluida la actual). "temas" ya
-// viene con todos los filtros del dashboard aplicados.
-function renderTrendChart(temas) {
-  const today = fmtDate(new Date());
-  const weeks = [];
-  for (let i = 7; i >= 0; i--) {
-    const end = sumarDias(today, -7 * i);
-    weeks.push({ start: sumarDias(end, -6), end, label: end.slice(5) });
-  }
-  const counts = weeks.map((w) => temas.filter((t) => t.fechaCierre && t.fechaCierre >= w.start && t.fechaCierre <= w.end).length);
-  const dark = getDark();
-  if (charts.trend) charts.trend.destroy();
-  charts.trend = new Chart(els.trendChart, {
-    type: "bar",
-    data: { labels: weeks.map((w) => w.label), datasets: [{ data: counts, backgroundColor: "#8b5cf6", borderRadius: 5, barThickness: 22 }] },
-    options: {
-      maintainAspectRatio: false,
-      scales: {
-        y: { beginAtZero: true, ticks: { precision: 0, color: dark ? "#94a3b8" : undefined }, grid: { color: dark ? "#334155" : "#f1f4f8" } },
-        x: { grid: { display: false }, ticks: { color: dark ? "#94a3b8" : undefined } }
-      },
-      plugins: {
-        legend: { display: false },
-        tooltip: { backgroundColor: dark ? "#334155" : "rgba(15,23,42,0.92)", callbacks: { label: (c) => `${c.raw} temas cerrados` } }
-      }
-    }
-  });
+function dashFilasAtencion(d) {
+  return d.atencion.map(({ tema: t, atraso }) => ({
+    id: t.id, nombre: t.nombre, responsable: unique(ttNombresResp(t)).join(", ") || "Sin responsable",
+    etiquetas: (t.etiquetas || []).map((e) => e.nombre).join(", "), estado: REPORT_ESTADO_DISPLAY[t.estado] || t.estado,
+    prioridad: t.prioridad, expediente: t.expediente, fechaLimite: t.fechaLimite, vencimiento: fmtDateNice(t.fechaLimite), atraso
+  }));
 }
 
 // =========================================================
