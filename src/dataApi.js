@@ -151,6 +151,20 @@ export async function updateTemaColumna(id, columnaId, extra = {}) {
     .eq("id", id).eq("pizarra_id", currentPizarraId));
 }
 
+// Guarda solo los campos recibidos (nombres de la UI): lo usa la Tabla, donde
+// dos personas pueden editar a la vez celdas distintas del mismo tema --
+// updateTema manda la fila entera y pisaria lo que cargo la otra. El select
+// es para avisar cuando RLS no deja editar: el update no da error, solo no
+// toca ninguna fila.
+export async function updateTemaCampos(id, campos) {
+  const r = await supabase.from("temas")
+    .update({ ...M.temaCamposToRow(campos), ultima_actualizacion: today() })
+    .eq("id", id).eq("pizarra_id", currentPizarraId)
+    .select("id");
+  must(r);
+  if (!r.data.length) throw new Error("no tenés permiso para editar este tema, o ya no existe.");
+}
+
 export async function setTemaFechaLimite(id, fecha) {
   must(await supabase.from("temas")
     .update({ fecha_limite: fecha, ultima_actualizacion: today() })

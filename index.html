@@ -113,7 +113,7 @@
     <nav class="tabbar" id="tabbar">
       <button class="tab-item active" data-view="dashboard"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="13" y="3.5" width="7.5" height="7.5" rx="2"/><rect x="3.5" y="13" width="7.5" height="7.5" rx="2"/><rect x="13" y="13" width="7.5" height="7.5" rx="2"/></svg></span><span>Dashboard</span></button>
       <button class="tab-item" data-view="agenda"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="4.5" height="15" rx="2"/><rect x="9.75" y="4.5" width="4.5" height="10" rx="2"/><rect x="16" y="4.5" width="4.5" height="13" rx="2"/></svg></span><span>Temas</span></button>
-      <button class="tab-item" data-view="hitos"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 21V4"/><path d="M6 4.5h10.5a1 1 0 0 1 .8 1.6l-2.6 3.4 2.6 3.4a1 1 0 0 1-.8 1.6H6"/></svg></span><span>Hitos</span></button>
+      <button class="tab-item" data-view="tabla"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg></span><span>Tabla</span></button>
       <button class="tab-item" data-view="expedientes"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h7l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M13 3v4h4"/><path d="M8 12h8M8 15.5h8M8 9h3"/></svg></span><span>Expedientes</span></button>
       <button class="tab-item" data-view="alertas"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 4.5 1.8 5.8 1.8 5.8H4.2S6 14 6 9.5z"/><path d="M10 18.5a2 2 0 0 0 4 0"/></svg></span><span>Alertas</span></button>
       <button class="tab-item" data-view="calendario"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="4"/><path d="M3.5 10h17"/><path d="M8 3v4"/><path d="M16 3v4"/></svg></span><span>Calendario</span></button>
@@ -236,34 +236,38 @@
         <div id="agendaKanban" class="kanban" tabindex="0" role="region" aria-label="Tablero Kanban de temas"></div>
       </section>
 
-      <!-- =================== HITOS (tabla global) =================== -->
-      <section class="view" id="view-hitos">
+      <!-- =================== TABLA (temas como planilla) =================== -->
+      <section class="view" id="view-tabla">
         <div class="filter-pills">
-          <select id="fHResponsable" class="pill"><option value="">Responsable</option></select>
-          <select id="fHEstado" class="pill"><option value="">Estado</option></select>
-          <select id="fHPrioridad" class="pill"><option value="">Prioridad</option></select>
-          <select id="fHEtiqueta" class="pill"><option value="">Etiquetas</option></select>
-          <button id="btnMisHitos" class="pill ghost">Mis hitos</button>
-          <button id="clearHitosFilters" class="pill ghost">Limpiar filtros</button>
+          <select id="fTResponsable" class="pill"><option value="">Responsable</option></select>
+          <select id="fTEstado" class="pill"><option value="">Estado</option></select>
+          <select id="fTPrioridad" class="pill"><option value="">Prioridad</option></select>
+          <select id="fTEtiqueta" class="pill"><option value="">Etiquetas</option></select>
+          <button id="btnMisTemasTabla" class="pill ghost">Mis temas</button>
+          <button id="clearTablaFilters" class="pill ghost">Limpiar filtros</button>
+          <div class="tt-acciones">
+            <button type="button" id="ttAgruparBtn" class="pill ghost" aria-haspopup="dialog"><svg class="icon-inline" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M8 10h12M8 14h12M4 19h16"/></svg><span>Agrupar</span></button>
+            <button type="button" id="ttColumnasBtn" class="pill ghost" aria-haspopup="dialog"><svg class="icon-inline" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.2 4.5v15M14.8 4.5v15"/></svg><span>Columnas</span></button>
+            <button type="button" id="ttExportarBtn" class="pill ghost" title="Descargar en Excel lo que se ve en la tabla"><svg class="icon-inline" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5v11.5"/><path d="M7.5 11l4.5 4.5 4.5-4.5"/><path d="M4.5 17.5v2a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-2"/></svg><span>Exportar</span></button>
+            <button type="button" id="btnNewTemaTabla" class="primary">+ Nuevo tema</button>
+          </div>
         </div>
-        <article class="card">
-          <div class="table-wrap">
-            <table class="data-table tb-fit">
-              <thead>
-                <tr>
-                  <th class="sortable" data-sort-table="tableHitos" data-sort-key="id" data-m="id">ID</th>
-                  <th class="sortable" data-sort-table="tableHitos" data-sort-key="nombre" data-m="title">Hito</th>
-                  <th class="sortable" data-sort-table="tableHitos" data-sort-key="tema">Tema</th>
-                  <th class="sortable" data-sort-table="tableHitos" data-sort-key="responsable" data-m="resp">Responsable</th>
-                  <th class="sortable" data-sort-table="tableHitos" data-sort-key="estado" data-m="estado">Estado</th>
-                  <th>Expediente</th>
-                  <th class="sortable" data-sort-table="tableHitos" data-sort-key="fechaInicio">Inicio</th>
-                  <th class="sortable" data-sort-table="tableHitos" data-sort-key="fechaLimite" data-m="vence">Vencimiento</th>
+        <article class="card tt-card">
+          <div class="tt-wrap" id="ttWrap">
+            <table class="tt" id="ttTabla" aria-label="Temas de la pizarra">
+              <colgroup id="ttCols"></colgroup>
+              <thead id="ttHead"></thead>
+              <tbody id="ttBody"></tbody>
+              <!-- Fuera del tbody: no se redibuja mientras se esta escribiendo. -->
+              <tfoot>
+                <tr id="ttPieFila">
+                  <td class="tt-fija"><input type="text" id="ttNuevo" autocomplete="off" placeholder="+ Agregar tema: escribí el nombre y Enter" aria-label="Agregar un tema nuevo" /></td>
+                  <td id="ttPieResto"></td>
                 </tr>
-              </thead>
-              <tbody id="tableHitos"></tbody>
+              </tfoot>
             </table>
           </div>
+          <div class="tt-pie"><span id="ttCuenta"></span><span id="ttGuardado" role="status"></span></div>
         </article>
       </section>
 

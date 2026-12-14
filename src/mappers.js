@@ -80,6 +80,23 @@ export function temaToRow(ui) {
   };
 }
 
+// Version parcial de temaToRow: solo las columnas de los campos recibidos
+// (ver updateTemaCampos). Estado y cierre no estan: van por updateTemaColumna.
+const TEMA_CAMPO_A_COLUMNA = {
+  nombre: "nombre", descripcion: "descripcion", solicitante: "solicitante",
+  etiquetas: "etiquetas", prioridad: "prioridad", responsable: "responsable_text",
+  expediente: "expediente_numero", provincia: "provincia", municipio: "municipio",
+  fechaInicio: "fecha_inicio", fechaLimite: "fecha_limite"
+};
+export function temaCamposToRow(campos) {
+  const fila = temaToRow(campos);
+  return Object.fromEntries(Object.keys(campos).map((campo) => {
+    const columna = TEMA_CAMPO_A_COLUMNA[campo];
+    if (!columna) throw new Error(`Campo de tema no editable: ${campo}`);
+    return [columna, fila[columna]];
+  }));
+}
+
 // ---------------- hitos ----------------
 // fechaInicio/fechaLimite quedan calculadas por el motor de dependencias
 // (ver calcularCascadaHitos en app.js) a partir de predecesorId/tipoVinculo/
