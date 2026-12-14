@@ -2629,8 +2629,6 @@ function renderDashboard() {
   if (state.currentPizarraId) maybeSaveKpiSnapshot(state.currentPizarraId, computeDashboardKpis(dashboardTrueBaseTemas()));
 
   const corte = `${fmtDateFeed(d.hoy)} ${d.hoy.slice(0, 4)}`;
-  $("dgPizarra").textContent = d.pizarra;
-  $("dgCorte").textContent = `Corte: ${corte} · Fuente: Notby`;
   $("dgTema").textContent = getDark() ? "Modo claro" : "Modo oscuro";
   $("dgCuenta").textContent = `Mostrando ${d.total} de ${dashCant(d.cartera, "tema", "temas")}`;
   els.dashClearFilters.disabled = !Object.values(d.sel).some((v) => v.length);

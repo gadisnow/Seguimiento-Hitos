@@ -123,18 +123,6 @@
       <!-- =================== DASHBOARD (tablero de control de gestion) =================== -->
       <section class="view active" id="view-dashboard">
         <div class="dg">
-          <header class="dg-head">
-            <div>
-              <span class="dg-lbl" id="dgPizarra"></span>
-              <h1>Tablero de control de gestión</h1>
-              <p class="dg-sub" id="dgCorte"></p>
-            </div>
-            <div class="dg-btns">
-              <button type="button" class="dg-btn" id="dgTema">Modo oscuro</button>
-              <button type="button" class="dg-btn dg-btn-pri" id="dgInforme">Descargar informe</button>
-            </div>
-          </header>
-
           <div class="dg-card dg-filtros">
             <!-- "Programa" lista las etiquetas de los temas. -->
             <div class="dg-campo"><span class="dg-lbl">Programa</span><select id="dashFPrograma" class="pill" data-vacio="Todos"><option value="">Programa</option></select></div>
@@ -142,6 +130,10 @@
             <div class="dg-campo"><span class="dg-lbl">Estado</span><select id="dashFEstado" class="pill" data-vacio="Todos"><option value="">Estado</option></select></div>
             <div class="dg-campo"><span class="dg-lbl">Prioridad</span><select id="dashFPrioridad" class="pill" data-vacio="Todos"><option value="">Prioridad</option></select></div>
             <div class="dg-cuenta"><span id="dgCuenta" role="status"></span><button type="button" class="dg-btn dg-btn-chico" id="dashClearFilters">Limpiar</button></div>
+            <div class="dg-btns">
+              <button type="button" class="dg-btn" id="dgTema">Modo oscuro</button>
+              <button type="button" class="dg-btn dg-btn-pri" id="dgInforme">Descargar informe</button>
+            </div>
           </div>
 
           <div class="dg-kpis" id="dgKpis"></div>
