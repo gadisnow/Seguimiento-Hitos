@@ -3444,11 +3444,6 @@ html[data-theme="dark"] .gde-preview-row { background: var(--card); }
 .hito-actions { display: flex; gap: 4px; flex-shrink: 0; }
 .hito-actions button { font-size: 13px; padding: 3px 8px; }
 
-
-}
-.tipo-hito { color: #8b5cf6; }
-.tipo-tema { color: #3b82f6; }
-
 /* ============== Documents ============== */
 .doc-item {
   display: flex;
