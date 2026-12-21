@@ -128,29 +128,11 @@ function getEtiquetasRegistro() {
   return [...map.values()];
 }
 
-const tableSortState = {
-  tableExpedientes: { key: "numero", dir: 1 },
-  tableAlertas:     { key: "nivel", dir: -1 }
-};
+// Orden por encabezado de tabla (th.sortable con data-sort-table). Ninguna
+// tabla lo usa por ahora: Expedientes y Alertas tienen su orden propio.
+const tableSortState = {};
 
-const tableSortGetters = {
-  tableExpedientes: {
-    numero: (x) => x.numero || "",
-    gde: (x) => x.gde || "",
-    temaAsociado: (x) => x.temaAsociado || "",
-    responsable: (x) => x.responsable || "",
-    fechaInicio: (x) => x.fechaInicio || "",
-    fechaLimite: (x) => x.fechaLimite || "",
-    estado: (x) => x.estado || ""
-  },
-  tableAlertas: {
-    nivel: (x) => x.nivel || 0,
-    tema: (x) => x.tema || "",
-    responsable: (x) => x.responsable || "",
-    expediente: (x) => x.expediente || "",
-    fechaLimite: (x) => x.fechaLimite || ""
-  }
-};
+const tableSortGetters = {};
 
 function sortTableData(items, tableId) {
   const config = tableSortState[tableId];
@@ -4811,148 +4793,458 @@ function collectExpedienteRefs() {
   return map;
 }
 
-function renderExpedientes() {
-  const refsMap = collectExpedienteRefs();
-  const catalogByKey = new Map(state.expedientes.map((e) => [normalizeExpNumero(e.numero), e]));
+// Formato que arma el formulario de expedientes (ver wireGdeWidget):
+// TIPO-AÑO-NÚMERO--ECOSISTEMA-REPARTICIÓN#MINISTERIO. GDE lo muestra con
+// "- -" (guion, espacio, guion) entre el numero y el ecosistema: vale igual.
+const EXP_FORMATO = /^[A-Z]{2,4}-\d{4}-\d{4,10}(?:--|- -)[A-Z]{2,5}-[A-Z0-9]+(?:-[A-Z0-9]+)*#[A-Z0-9]+$/;
+const EXP_PARTES = /^([A-Z]{2,4})[ -]*(\d{4})[ -]*(\d{4,10})(?:[ -]+([A-Z]{2,5}))?(?:[ -]+([A-Z0-9]+(?:-[A-Z0-9]+)*))?(?: *# *([A-Z0-9]+))?$/;
 
-  // Solo expedientes ligados a un tema o hito, con al menos un vinculo activo
-  // (no Cerrado). Sin vinculo o todos Cerrado: no se muestran.
-  const items = [...refsMap.entries()]
-    .filter(([, { refs }]) => refs.some((r) => r.estado !== "Cerrado"))
+// null si el numero esta bien escrito; si no, que le falta y como quedaria.
+function revisarNumeroExp(numero) {
+  const n = String(numero || "").trim();
+  if (EXP_FORMATO.test(n)) return null;
+  const m = n.toUpperCase().replace(/\s+/g, " ").match(EXP_PARTES);
+  if (!m) return { problema: "no se reconoce", sugerido: "" };
+  const [, tipo, anio, num, a, b, min] = m;
+  const base = `${tipo}-${anio}-${num}--`;
+  if (!a) return { problema: "incompleto", sugerido: `${base}APN-…#…` };
+  const esEco = GDE_ECOSISTEMAS.includes(a);
+  const eco = esEco ? a : "APN";
+  const rep = esEco ? b : [a, b].filter(Boolean).join("-");
+  if (!rep) return { problema: "falta la repartición", sugerido: `${base}${eco}-…#${min || "…"}` };
+  if (!min) return { problema: "falta el ministerio", sugerido: `${base}${eco}-${rep}#…` };
+  const sugerido = `${base}${eco}-${rep}#${min}`;
+  if (!esEco) return { problema: "falta el ecosistema", sugerido };
+  return { problema: EXP_FORMATO.test(n.toUpperCase()) ? "en minúsculas" : "separadores distintos", sugerido };
+}
+
+// Un renglon por expediente citado en un tema o hito (visibles), con lo
+// necesario para ordenarlos por antiguedad. Resuelto = Cerrado en el
+// catalogo, o con todos los temas/hitos que lo citan ya cerrados. Un texto
+// sin ningun digito ("N/A", "-") no es un numero de expediente.
+function expedienteItems() {
+  const hoy = fmtDate(new Date());
+  const catalogByKey = new Map(state.expedientes.map((e) => [normalizeExpNumero(e.numero), e]));
+  const cerrada = (r) => esTemaFinalizado(r.tema) || (r.type === "hito" && r.hito.estado === "Cerrado");
+  return [...collectExpedienteRefs().entries()]
+    .filter(([key]) => /\d/.test(key))
     .map(([key, { display, refs }]) => {
       const cat = catalogByKey.get(key) || null;
-      const activeRef = refs.find((r) => r.estado !== "Cerrado");
-      const temaRel = activeRef.tema;
-      const hitoRel = activeRef.type === "hito" ? activeRef.hito : null;
+      const abiertas = refs.filter((r) => !cerrada(r));
+      const ref = abiertas[0] || refs[0];
+      const hito = ref.type === "hito" ? ref.hito : null;
+      const inicios = refs.map((r) => (r.type === "hito" ? r.hito.fechaInicio : r.tema.fechaInicio)).filter(Boolean).sort();
+      const fechaInicio = (cat && cat.fechaInicio) || inicios[0] || "";
+      const movs = [cat && cat.ultimaActualizacion, ...refs.map((r) => r.tema.ultimaActualizacion)].filter(Boolean).sort();
+      const numero = cat ? cat.numero : display;
       return {
-        key,
-        numero: cat ? cat.numero : display,
-        gde: cat ? cat.gde : "",
-        temaAsociado: cat ? cat.temaAsociado : temaRel.nombre,
-        responsable: (cat ? cat.responsable : (hitoRel ? hitoRel.responsable : temaRel.responsable)) || "",
-        fechaInicio: cat ? cat.fechaInicio : (hitoRel ? hitoRel.fechaInicio : temaRel.fechaInicio),
-        fechaLimite: cat ? cat.fechaLimite : (hitoRel ? hitoRel.fechaLimite : temaRel.fechaLimite),
-        estado: cat ? cat.estado : activeRef.estado,
-        catalog: cat,
-        temaRel,
-        hitoRel
+        key, numero, cat, refs, tema: ref.tema, hito,
+        cerradoEnTemas: !abiertas.length,
+        resuelto: !abiertas.length || Boolean(cat && cat.estado === "Cerrado"),
+        responsable: (cat && cat.responsable) || (hito ? hito.responsable : ref.tema.responsable) || "",
+        fechaInicio,
+        fechaLimite: (cat && cat.fechaLimite) || (hito ? hito.fechaLimite : ref.tema.fechaLimite) || "",
+        dias: fechaInicio ? Math.max(0, daysBetween(fechaInicio, hoy)) : null,
+        ultimo: movs.length ? movs[movs.length - 1] : "",
+        revisar: revisarNumeroExp(numero)
       };
     });
+}
 
-  const rows = sortTableData(items, "tableExpedientes");
-  els.tableExpedientes.innerHTML = rows.map((e) => {
-    const hitoCell = e.hitoRel ? `<span title="${escHtml(e.hitoRel.nombre)}">${escHtml(e.hitoRel.nombre.slice(0, 30))}${e.hitoRel.nombre.length > 30 ? "…" : ""}</span>` : "-";
-    const temaLink = `<a href="#" class="link" data-open-tema="${e.temaRel.id}">${escHtml(e.temaAsociado)}</a>`;
+// Busqueda y vista elegidas en la pestaña (no se guardan).
+const expUi = { vista: "abiertos", q: "" };
+
+function renderExpedientes() {
+  const hoy = fmtDate(new Date());
+  const todos = expedienteItems();
+  const abiertos = todos.filter((e) => !e.resuelto);
+  const conDias = abiertos.filter((e) => e.dias !== null);
+  const viejo = conDias.slice().sort((a, b) => b.dias - a.dias)[0];
+  const aRevisar = abiertos.filter((e) => e.revisar).length;
+  const enDias = (n) => `${n}<small>${n === 1 ? "día" : "días"}</small>`;
+  const kpi = (rotulo, valor, detalle, tono = "") =>
+    `<article class="dg-card dg-kpi"><span class="dg-lbl">${rotulo}</span><span class="dg-kpi-v"${tono ? ` style="color:var(--dg-${tono}-t)"` : ""}>${valor}</span><span class="dg-kpi-s" title="${detalle}">${detalle}</span></article>`;
+  $("expKpis").innerHTML = [
+    kpi("Sin resolver", abiertos.length, abiertos.length === 1 ? "expediente abierto" : "expedientes abiertos"),
+    kpi("El más antiguo", viejo ? enDias(viejo.dias) : "—", viejo ? escHtml(viejo.tema.nombre) : "Ninguno sin resolver", viejo ? "crit" : ""),
+    kpi("Promedio sin resolver", conDias.length ? enDias(Math.round(sum(conDias.map((e) => e.dias)) / conDias.length)) : "—", "desde la fecha de inicio"),
+    kpi("Números a revisar", aRevisar, "no siguen el formato de GDE", aRevisar ? "warn" : "")
+  ].join("");
+
+  const vistas = [["abiertos", "Sin resolver", abiertos.length], ["resueltos", "Resueltos", todos.length - abiertos.length], ["todos", "Todos", todos.length]];
+  if (!vistas.some(([k]) => k === expUi.vista)) expUi.vista = "abiertos";
+  $("expVistas").innerHTML = vistas.map(([k, l, n]) =>
+    `<button type="button" class="ax-seg${k === expUi.vista ? " activo" : ""}" data-exp-vista="${k}" aria-pressed="${k === expUi.vista}">${l} (${n})</button>`).join("");
+  $("expVistas").querySelectorAll("[data-exp-vista]").forEach((b) =>
+    b.addEventListener("click", () => { expUi.vista = b.dataset.expVista; renderExpedientes(); }));
+
+  const buscar = $("expBuscar");
+  if (!buscar.dataset.listo) {
+    buscar.dataset.listo = "1";
+    buscar.addEventListener("input", () => { expUi.q = buscar.value; renderExpedientes(); });
+  }
+
+  // Por numero alcanza con una parte (3 digitos o mas) y no importan
+  // guiones, espacios ni mayusculas; el texto busca tambien tema, hito y
+  // responsable.
+  const q = msNorm(expUi.q.trim());
+  const qDig = expUi.q.replace(/\D/g, "");
+  const coincide = (e) => !q
+    || (qDig.length >= 3 && e.numero.replace(/\D/g, "").includes(qDig))
+    || msNorm([e.numero, e.tema.nombre, e.hito ? e.hito.nombre : "", e.responsable].join(" ")).includes(q);
+  const lista = todos
+    .filter((e) => expUi.vista === "todos" || (expUi.vista === "resueltos") === e.resuelto)
+    .filter(coincide)
+    .sort((a, b) => (a.resuelto - b.resuelto) || ((b.dias ?? -1) - (a.dias ?? -1)) || a.numero.localeCompare(b.numero, "es"));
+
+  const max = Math.max(1, ...conDias.map((e) => e.dias));
+  const editar = puedeEditar();
+  const vacio = expUi.q.trim() ? "Ningún expediente coincide con la búsqueda."
+    : expUi.vista === "resueltos" ? "Todavía no hay expedientes resueltos."
+    : expUi.vista === "abiertos" && todos.length ? "No hay expedientes sin resolver."
+    : "Todavía no hay expedientes cargados en temas o hitos.";
+  els.tableExpedientes.innerHTML = lista.map((e, i) => {
+    const tono = e.resuelto || e.dias === null ? "none" : e.dias > 90 ? "crit" : e.dias > 30 ? "warn" : "info";
+    const revisar = e.revisar ? `
+        <div class="ax-revisar">
+          <span class="dg-pill dg-warn">Revisar número · ${escHtml(e.revisar.problema)}</span>
+          <span class="ax-sugerido">${e.revisar.sugerido ? `Sugerido: <code>${escHtml(e.revisar.sugerido)}</code>` : "Volvé a cargarlo con el formato de GDE."}</span>
+        </div>` : "";
+    const dias = e.resuelto
+      ? `<span class="dg-pill dg-ok">Resuelto</span><span class="ax-sub">${e.cerradoEnTemas ? "Tema o hito cerrado" : "Marcado como resuelto"}</span>`
+      : e.dias === null
+        ? `<span class="ax-sub">Sin fecha de inicio</span>`
+        : e.fechaInicio > hoy
+        ? `<span class="ax-sub">Empieza el ${fmtDateNice(e.fechaInicio)}</span>`
+        : `<div class="ax-dias"><b style="color:var(--dg-${tono}-t)">${e.dias}</b><span>${e.dias === 1 ? "día" : "días"} · desde ${fmtDateNice(e.fechaInicio)}</span></div>
+           <span class="dg-pista"><i style="width:${((e.dias / max) * 100).toFixed(1)}%;background:var(--dg-${tono})"></i></span>`;
+    const otros = e.refs.length - 1;
+    const acciones = !editar ? "" : [
+      e.resuelto ? "" : `<button type="button" class="dg-btn dg-btn-chico" data-exp-resolver="${escHtml(e.key)}">Marcar resuelto</button>`,
+      e.resuelto && !e.cerradoEnTemas && e.cat ? `<button type="button" class="dg-btn dg-btn-chico" data-exp-reabrir="${escHtml(e.key)}">Reabrir</button>` : "",
+      e.cat ? `<button type="button" class="dg-enlace dg-azul ax-editar" data-exp-edit="${escHtml(e.cat.numero)}">Editar</button>` : ""
+    ].join("");
     return `
-    <tr data-exp-key="${escHtml(e.key)}">
-      <td>
-        <span class="exp-numero-cell">
-          ${escHtml(e.numero)}
-          ${e.gde ? `<a href="#" class="gde-badge" data-gde-open="${escHtml(e.numero)}">GDE</a>` : ""}
-        </span>
+    <tr data-exp-key="${escHtml(e.key)}" class="ax-fila-click${e.resuelto ? " ax-resuelto" : ""}" title="Clic para abrir el ${e.hito ? "hito" : "tema"}">
+      <td class="ax-pos">${i + 1}</td>
+      <td class="ax-num">
+        <span class="exp-numero-cell"><span class="dg-mono">${escHtml(e.numero)}</span>${e.cat && e.cat.gde ? `<a href="#" class="gde-badge" data-gde-open="${escHtml(e.numero)}">GDE</a>` : ""}</span>${revisar}
       </td>
-      <td>${temaLink}</td>
-      <td>${hitoCell}</td>
+      <td>
+        <button type="button" class="dg-enlace ax-tema" data-open-tema="${escHtml(e.tema.id)}">${escHtml(e.tema.nombre)}</button>
+        <span class="ax-sub">${e.hito ? `Hito: ${escHtml(e.hito.nombre)}` : "Sin hito"}${otros > 0 ? ` · y ${otros} ${otros === 1 ? "vínculo" : "vínculos"} más` : ""}</span>
+      </td>
       <td>${respDisplay(e.responsable)}</td>
-      <td>${fmtDateNice(e.fechaInicio)}</td>
-      <td>${fmtDateNice(e.fechaLimite)}</td>
-      <td>${STATES.includes(e.estado) ? badge(e.estado) : escHtml(e.estado || "-")}</td>
-      <td>${e.catalog ? `<button class="ghost" data-exp-edit="${escHtml(e.catalog.numero)}">Editar</button>` : ""}</td>
+      <td class="ax-col-dias">${dias}</td>
+      <td class="dg-mono ax-ult"><span class="ax-rot-movil">Último movimiento: </span>${fmtDateNice(e.ultimo)}</td>
+      <td class="ax-acc">${acciones}</td>
     </tr>`;
-  }).join("") || `<tr><td colspan="8">No hay expedientes con estos filtros.</td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="dg-vacio">${vacio}</td></tr>`;
 
-  els.tableExpedientes.querySelectorAll("[data-gde-open]").forEach((a) => {
+  const porKey = new Map(todos.map((e) => [e.key, e]));
+  const tb = els.tableExpedientes;
+  tb.querySelectorAll("[data-gde-open]").forEach((a) => {
     a.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); openGDE(a.dataset.gdeOpen); });
   });
-  els.tableExpedientes.querySelectorAll("[data-open-tema]").forEach((a) => {
-    a.addEventListener("click", (ev) => {
-      ev.preventDefault();
+  tb.querySelectorAll("[data-open-tema]").forEach((b) => {
+    b.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      const tema = state.temas.find((t) => t.id === a.dataset.openTema);
+      const tema = state.temas.find((t) => t.id === b.dataset.openTema);
       if (tema) openTemaForm(tema, undefined, { mode: "edit" });
     });
   });
-  els.tableExpedientes.querySelectorAll("[data-exp-key]").forEach((n) => {
-    n.addEventListener("click", (ev) => {
-      if (ev.target.closest("[data-exp-edit]") || ev.target.closest("[data-gde-open]") || ev.target.closest("[data-open-tema]")) return;
-      const entry = refsMap.get(n.dataset.expKey);
-      if (!entry) return;
-      const activeRef = entry.refs.find((r) => r.estado !== "Cerrado");
-      if (!activeRef) return;
-      if (activeRef.type === "hito") openHitoForm(activeRef.tema, activeRef.hito);
-      else openTemaForm(activeRef.tema, undefined, { mode: "edit" });
+  tb.querySelectorAll("[data-exp-key]").forEach((tr) => {
+    tr.addEventListener("click", (ev) => {
+      if (ev.target.closest("button, a")) return;
+      const e = porKey.get(tr.dataset.expKey);
+      if (!e) return;
+      if (e.hito) openHitoForm(e.tema, e.hito);
+      else openTemaForm(e.tema, undefined, { mode: "edit" });
     });
   });
-  els.tableExpedientes.querySelectorAll("[data-exp-edit]").forEach((b) => {
+  tb.querySelectorAll("[data-exp-edit]").forEach((b) => {
     b.addEventListener("click", (ev) => {
       ev.stopPropagation();
       const ex = state.expedientes.find((x) => x.numero === b.dataset.expEdit);
       if (ex) openExpedienteForm(ex);
     });
   });
+  tb.querySelectorAll("[data-exp-resolver], [data-exp-reabrir]").forEach((b) => {
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const e = porKey.get(b.dataset.expResolver || b.dataset.expReabrir);
+      if (e) expCambiarResuelto(e, Boolean(b.dataset.expResolver), b);
+    });
+  });
+}
+
+// "Marcar resuelto" pasa el expediente a Cerrado en el catalogo, sin borrar
+// nada ("Reabrir" lo vuelve a Activo). Si el numero solo estaba escrito en
+// el tema o el hito, lo suma al catalogo ya cerrado.
+async function expCambiarResuelto(e, resolver, boton) {
+  if (!puedeEditar()) return;
+  if (boton) boton.disabled = true;
+  const hoy = fmtDate(new Date());
+  const ok = await withBusy(async () => {
+    if (e.cat) {
+      await dataApi.updateExpediente(e.cat.numero, { ...e.cat, estado: resolver ? "Cerrado" : "Activo", ultimaActualizacion: hoy });
+    } else {
+      try {
+        await dataApi.createExpediente({
+          numero: e.numero, temaAsociado: e.tema.nombre, responsable: e.responsable,
+          fechaInicio: e.fechaInicio, fechaLimite: e.fechaLimite, ultimaActualizacion: hoy, estado: "Cerrado"
+        });
+      } catch (err) {
+        if (err && err.code === "23505") throw new Error("ese número de expediente ya está cargado en otra pizarra");
+        throw err;
+      }
+    }
+    await reloadState();
+  });
+  if (ok) showToast(resolver ? "Expediente marcado como resuelto" : "Expediente reabierto");
+  else if (boton) boton.disabled = false;
 }
 
 // =========================================================
 // ALERTAS
 // =========================================================
-// Nivel de alerta: se recalcula solo a partir de los dias restantes hasta el
-// vencimiento (fecha_limite - hoy). No hay ajuste manual; si la fecha se
-// pospone el nivel baja solo, si se acerca o vence sube solo.
-function computeAlertLevel(fechaLimite) {
-  if (!fechaLimite) return { n: 1, label: "Normal" }; // sin vencimiento cargado
-  const d = daysUntil(fechaLimite);
-  if (d <= 0) return { n: 4, label: "Crítico" };
-  if (d <= 7) return { n: 3, label: "Urgente" };
-  if (d <= 15) return { n: 2, label: "Atención" };
-  return { n: 1, label: "Normal" };
+// Arriba, un mapa de calor por etiqueta (ultimas 8 semanas) para ver cual
+// esta ganando peso; abajo, los temas que piden accion con los criterios de
+// siempre: vencidos (tema u hito), por vencer en 15 dias y sin movimiento
+// hace mas de 14.
+const AL_METRICAS = {
+  mov: { label: "Movimientos", uno: "movimiento", varios: "movimientos", desc: "Movimientos por semana: altas, cambios de estado, hitos y comentarios registrados en el historial de cada tema." },
+  nue: { label: "Temas nuevos", uno: "tema nuevo", varios: "temas nuevos", desc: "Temas que empezaron cada semana, según su fecha de inicio." },
+  ven: { label: "Vencidos", uno: "tema vencido", varios: "temas vencidos", desc: "Temas vencidos y sin cerrar al final de cada semana." }
+};
+const AL_SENALES = {
+  alza: { label: "En alza", clase: "ax-alza" },
+  venc: { label: "Más vencidos", clase: "dg-crit" },
+  quieto: { label: "Sin movimiento", clase: "dg-none" }
+};
+const AL_MOTIVOS = [["todos", "Todos"], ["venc", "Vencidos"], ["prox", "Por vencer"], ["quieto", "Sin movimiento"]];
+const alUi = { metrica: "mov", motivo: "todos", etiqueta: "" };
+
+// Dia (local) de una entrada del historial.
+function alFechaMov(h) {
+  if (h.createdAt) {
+    const d = new Date(h.createdAt);
+    if (!isNaN(d)) return fmtDate(d);
+  }
+  return h.at || "";
 }
 
-function buildAlerts(temas) {
+// Vencido al cierre del dia `corte`: vencia antes, ya habia empezado y
+// todavia no estaba cerrado.
+function alVencidoAl(t, corte) {
+  if (!t.fechaLimite || t.fechaLimite >= corte) return false;
+  if (t.fechaInicio && t.fechaInicio > corte) return false;
+  if (esTemaFinalizado(t)) return Boolean(t.fechaCierre) && t.fechaCierre > corte;
+  return true;
+}
+
+// Color del punto de una etiqueta: el tono del modo claro de su color de la
+// paleta (ver resolveTagColor), que se distingue tambien sobre fondo oscuro.
+function alColorPunto(color) {
+  if (!color) return "";
+  const entry = TAG_COLORS.find((c) => c.name === (LEGACY_TAG_COLOR_MAP[color] || color));
+  if (entry) return entry.light.bg;
+  return /^#[0-9a-f]{3,8}$/i.test(color) ? color : "";
+}
+
+function alColoresEtiquetas() {
+  return new Map(getEtiquetasRegistro().map((e) => [e.nombre.toLowerCase(), alColorPunto(e.color)]));
+}
+
+// Semanas de lunes a domingo para el mapa (la ultima es la actual, hasta
+// hoy) y, por etiqueta, las tres series. La tendencia y las señales no usan
+// las semanas sino ventanas fijas de 28 dias hasta hoy, para que la semana
+// recien empezada no haga parecer que todo baja. Un tema con dos etiquetas
+// cuenta en las dos.
+function alDatosEtiquetas(temas, hoy) {
+  const lunes = sumarDias(hoy, -((new Date(`${hoy}T00:00:00`).getDay() + 6) % 7));
+  const semanas = Array.from({ length: 8 }, (_, i) => {
+    const desde = sumarDias(lunes, 7 * (i - 7)), hasta = sumarDias(desde, 6);
+    return { desde, hasta, corte: hasta < hoy ? hasta : hoy, nombre: fmtDateFeed(desde) };
+  });
+  const hace14 = sumarDias(hoy, -14), hace28 = sumarDias(hoy, -28), hace56 = sumarDias(hoy, -56);
+  const desde = semanas[0].desde < hace56 ? semanas[0].desde : hace56;
+  const colores = alColoresEtiquetas();
+  const porEtiqueta = new Map();
+  temas.forEach((t) => {
+    const movs = (t.historial || []).map(alFechaMov).filter((f) => f && f >= desde && f <= hoy);
+    const inicio = t.fechaInicio || "";
+    const vistas = new Set();
+    (t.etiquetas || []).forEach((et) => {
+      const nombre = et && et.nombre;
+      if (!nombre || vistas.has(nombre.toLowerCase())) return;
+      const k = nombre.toLowerCase();
+      vistas.add(k);
+      if (!porEtiqueta.has(k)) {
+        porEtiqueta.set(k, {
+          nombre, color: colores.get(k) || alColorPunto(et.color),
+          mov: Array(8).fill(0), nue: Array(8).fill(0), ven: Array(8).fill(0),
+          abiertos: 0, mov14: 0, m28: 0, m28p: 0, n28: 0, n28p: 0, vHoy: 0, v28: 0
+        });
+      }
+      const e = porEtiqueta.get(k);
+      semanas.forEach((s, i) => {
+        e.mov[i] += movs.filter((f) => f >= s.desde && f <= s.corte).length;
+        if (inicio >= s.desde && inicio <= s.corte) e.nue[i]++;
+        if (alVencidoAl(t, s.corte)) e.ven[i]++;
+      });
+      if (!esTemaFinalizado(t)) e.abiertos++;
+      e.mov14 += movs.filter((f) => f > hace14).length;
+      e.m28 += movs.filter((f) => f > hace28).length;
+      e.m28p += movs.filter((f) => f > hace56 && f <= hace28).length;
+      if (inicio > hace28 && inicio <= hoy) e.n28++;
+      else if (inicio > hace56 && inicio <= hace28) e.n28p++;
+      if (alVencidoAl(t, hoy)) e.vHoy++;
+      if (alVencidoAl(t, hace28)) e.v28++;
+    });
+  });
+  const filas = [...porEtiqueta.values()].map((e) => {
+    const senales = [];
+    if (e.m28 >= 8 && e.m28 >= e.m28p * 1.5 && e.m28 > e.m28p) senales.push("alza");
+    if (e.vHoy >= e.v28 + 2) senales.push("venc");
+    if (e.abiertos && !e.mov14) senales.push("quieto");
+    return { ...e, senales };
+  }).sort((a, b) => b.m28 - a.m28 || a.nombre.localeCompare(b.nombre, "es"));
+  return { semanas, filas };
+}
+
+// Ultimas 4 semanas (28 dias hasta hoy) contra las 4 anteriores; los
+// vencidos, hoy contra hace 4 semanas.
+function alTendencia(f, met) {
+  const [ahora, antes] = met === "mov" ? [f.m28, f.m28p] : met === "nue" ? [f.n28, f.n28p] : [f.vHoy, f.v28];
+  const detalle = met === "ven" ? `Hoy: ${ahora}. Hace 4 semanas: ${antes}.` : `Últimas 4 semanas: ${ahora}. Las 4 anteriores: ${antes}.`;
+  if (!antes && !ahora) return { texto: "—", sube: null, detalle };
+  if (ahora === antes) return { texto: "= igual", sube: null, detalle };
+  if (met === "ven") return { texto: ahora > antes ? `▲ ${ahora - antes} más` : `▼ ${antes - ahora} menos`, sube: ahora > antes, detalle };
+  if (!antes) return { texto: "▲ nuevo", sube: true, detalle };
+  const pct = Math.round(((ahora - antes) / antes) * 100);
+  return { texto: `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct)}\u00a0%`, sube: pct > 0, detalle };
+}
+
+function alTemasAccion(temas, hoy) {
   const out = [];
-  const today = fmtDate(new Date());
+  const enDias = (n) => dashCant(n, "día", "días");
   temas.forEach((t) => {
     if (esTemaFinalizado(t)) return;
-    const lvl = computeAlertLevel(t.fechaLimite);
-    const base = { temaId: t.id, temaPadre: "", responsable: t.responsable, expediente: t.expediente, fechaLimite: t.fechaLimite, nivel: lvl.n, nivelLabel: lvl.label };
-    // Nivel 1 (Normal) no requiere seguimiento: no genera fila de alerta.
-    if (lvl.n >= 2) out.push({ ...base, tipo: "Vencimiento tema", tema: t.nombre });
-    if (daysBetween(t.ultimaActualizacion, today) > 14) {
-      out.push({ ...base, tipo: "Sin actividad", tema: `${t.nombre} (sin actualizar)` });
+    if (t.fechaLimite) {
+      const d = daysUntil(t.fechaLimite);
+      if (d < 0) out.push({ tema: t, tipo: "venc", clase: "dg-crit", motivo: `Vencido hace ${enDias(-d)}`, fecha: t.fechaLimite });
+      else if (d <= 15) out.push({ tema: t, tipo: "prox", clase: d === 0 ? "dg-crit" : d <= 7 ? "dg-warn" : "dg-info", motivo: d === 0 ? "Vence hoy" : `Vence en ${enDias(d)}`, fecha: t.fechaLimite });
     }
-    // Los vencimientos son por tema: un hito vencido no genera su propia
-    // alerta de vencimiento, sino UNA por tema pidiendo revisar la tarjeta
-    // (con la fecha del hito vencido mas antiguo, como referencia).
-    const vencidos = hitosDe(t).filter((h) => h.estado !== "Cerrado" && daysUntil(h.fechaLimite) < 0);
+    // Una fila por tema con el hito vencido mas antiguo, como antes.
+    const vencidos = hitosDe(t).filter((h) => h.estado !== "Cerrado" && daysUntil(h.fechaLimite) < 0)
+      .sort((a, b) => (a.fechaLimite || "").localeCompare(b.fechaLimite || ""));
     if (vencidos.length) {
-      const masViejo = vencidos.slice().sort((a, b) => (a.fechaLimite || "").localeCompare(b.fechaLimite || ""))[0];
-      const hlvl = computeAlertLevel(masViejo.fechaLimite);
+      const h = vencidos[0];
       out.push({
-        temaId: t.id, temaPadre: t.nombre, responsable: t.responsable, expediente: t.expediente,
-        fechaLimite: masViejo.fechaLimite, esHito: true, nivel: hlvl.n, nivelLabel: hlvl.label,
-        tipo: "Hito vencido", tema: `Revisar tarjeta ${t.nombre} - Hito vencido`
+        tema: t, hito: h, tipo: "venc", clase: "dg-crit", fecha: h.fechaLimite,
+        motivo: `Hito vencido hace ${enDias(-daysUntil(h.fechaLimite))}${vencidos.length > 1 ? ` (y ${vencidos.length - 1} más)` : ""}`
       });
     }
+    const quieto = daysBetween(t.ultimaActualizacion, hoy);
+    if (t.ultimaActualizacion && quieto > 14) {
+      out.push({ tema: t, tipo: "quieto", clase: "dg-none", motivo: `Sin movimiento hace ${enDias(quieto)}`, fecha: t.ultimaActualizacion });
+    }
   });
-  return out;
+  const orden = { venc: 0, prox: 1, quieto: 2 };
+  return out.sort((a, b) => orden[a.tipo] - orden[b.tipo] || (a.fecha || "").localeCompare(b.fecha || ""));
+}
+
+function alEtiquetasHtml(t, colores) {
+  const etq = (t.etiquetas || []).filter((e) => e && e.nombre);
+  if (!etq.length) return `<span class="ax-sub">—</span>`;
+  return etq.slice(0, 2).map((e) =>
+    `<span class="ax-etq-chip"><span class="dg-muestra" style="background:${escHtml(colores.get(e.nombre.toLowerCase()) || alColorPunto(e.color) || "var(--dg-none)")}"></span>${escHtml(e.nombre)}</span>`
+  ).join("") + (etq.length > 2 ? `<span class="ax-etq-chip ax-mas">+${etq.length - 2}</span>` : "");
 }
 
 function renderAlertas() {
-  const alerts = sortTableData(buildAlerts(getFilteredTemas().filter((t) => !t.esArchivado)), "tableAlertas");
-  els.tableAlertas.innerHTML = alerts.map((a) => `
-    <tr class="clickable-row" data-tema="${a.temaId}" title="Clic para abrir y editar el tema">
-      <td><span class="nivel-text nivel-${a.nivel}">${a.nivelLabel}</span></td>
-      <td>${escHtml(a.tipo)}</td>
-      <td>${escHtml(a.tema)}</td>
-      <td>${a.temaPadre ? escHtml(a.temaPadre) : "-"}</td>
-      <td>${respDisplay(a.responsable)}</td>
-      <td class="mono">${a.expediente || "-"}</td>
-      <td>${fmtDateNice(a.fechaLimite)}</td>
-      <td><span class="row-edit-hint">${icon("lapiz", 12)} Editar</span></td>
-    </tr>`).join("") || `<tr><td colspan="8">No hay alertas activas.</td></tr>`;
+  const hoy = fmtDate(new Date());
+  const temas = getFilteredTemas();
+  const colores = alColoresEtiquetas();
+  const { semanas, filas } = alDatosEtiquetas(temas, hoy);
+  const met = AL_METRICAS[alUi.metrica] ? alUi.metrica : "mov";
+  const def = AL_METRICAS[met];
 
+  $("alMetricas").innerHTML = Object.entries(AL_METRICAS).map(([k, m]) =>
+    `<button type="button" class="ax-seg${k === met ? " activo" : ""}" data-al-metrica="${k}" aria-pressed="${k === met}">${m.label}</button>`).join("");
+  $("alDesc").textContent = def.desc;
+
+  const max = Math.max(1, ...filas.flatMap((f) => f[met]));
+  $("alCalorHead").innerHTML = `<tr><th scope="col" class="ax-etq">Etiqueta</th>${semanas.map((s, i) =>
+    `<th scope="col" class="ax-sem" title="Semana del ${fmtDateNice(s.desde)} al ${fmtDateNice(s.hasta)}">${escHtml(s.nombre)}${i === 7 ? "<small>en curso</small>" : ""}</th>`).join("")
+  }<th scope="col" class="dg-r">Tendencia</th><th scope="col">Señal</th></tr>`;
+  $("alCalor").innerHTML = filas.map((f) => {
+    const tend = alTendencia(f, met);
+    const tendColor = tend.sube ? (met === "ven" ? "var(--dg-crit-t)" : "var(--dg-info-t)") : "var(--dg-fg2)";
+    return `<tr>
+      <th scope="row" class="ax-etq"><button type="button" class="dg-enlace" data-al-etiqueta="${escHtml(f.nombre)}" title="Ver los temas de ${escHtml(f.nombre)} que piden acción"><span class="dg-muestra" style="background:${escHtml(f.color || "var(--dg-none)")}"></span>${escHtml(f.nombre)}</button></th>
+      ${f[met].map((v, i) => {
+        const nivel = v ? Math.max(1, Math.ceil((v / max) * 4)) : 0;
+        return `<td class="ax-celda"><span class="ax-n${nivel}" title="${escHtml(`${f.nombre}, semana del ${semanas[i].nombre}: ${dashCant(v, def.uno, def.varios)}`)}">${v || "·"}</span></td>`;
+      }).join("")}
+      <td class="dg-r ax-tend" style="color:${tendColor}" title="${tend.detalle}">${tend.texto}</td>
+      <td class="ax-senal">${f.senales.map((s) => `<span class="dg-pill ${AL_SENALES[s].clase}">${AL_SENALES[s].label}</span>`).join(" ") || `<span class="ax-sub">—</span>`}</td>
+    </tr>`;
+  }).join("") || `<tr><td colspan="11" class="dg-vacio">Todavía no hay temas con etiquetas.</td></tr>`;
+
+  // Tarjetas: primero las etiquetas en alza, despues las que suman vencidos
+  // y al final las quietas.
+  const orden = { alza: 0, venc: 1, quieto: 2 };
+  const tarjetas = filas.flatMap((f) => f.senales.map((s) => ({ f, s })))
+    .sort((a, b) => orden[a.s] - orden[b.s] || (a.s === "venc" ? b.f.vHoy - a.f.vHoy : b.f.m28 - a.f.m28));
+  $("alSenales").innerHTML = tarjetas.slice(0, 8).map(({ f, s }) => {
+    const texto = s === "alza"
+      ? `${dashCant(f.m28, "movimiento", "movimientos")} en las últimas 4 semanas, contra ${f.m28p} en las 4 anteriores.${f.n28 ? ` Empezaron ${dashCant(f.n28, "tema nuevo", "temas nuevos")}.` : ""}`
+      : s === "venc"
+        ? `${dashCant(f.vHoy, "tema vencido", "temas vencidos")} hoy; hace 4 semanas había ${f.v28}.`
+        : `Ningún movimiento en los últimos 14 días, con ${dashCant(f.abiertos, "tema abierto", "temas abiertos")}${f.vHoy ? ` y ${dashCant(f.vHoy, "vencido", "vencidos")}` : ""}.`;
+    return `<article class="dg-card ax-senal-card">
+      <span class="dg-pill ${AL_SENALES[s].clase}">${AL_SENALES[s].label}</span>
+      <h3>${escHtml(f.nombre)}</h3>
+      <p>${texto}</p>
+      <button type="button" class="dg-enlace dg-azul ax-ver" data-al-etiqueta="${escHtml(f.nombre)}">Ver temas de ${escHtml(f.nombre)}</button>
+    </article>`;
+  }).join("") || `<article class="dg-card ax-senal-card ax-sin-senales"><p class="dg-vacio">Ninguna etiqueta cambió de ritmo en las últimas semanas: no hay señales.</p></article>`;
+
+  const acciones = alTemasAccion(temas.filter((t) => !t.esArchivado), hoy);
+  const etq = alUi.etiqueta;
+  const deEtq = etq ? acciones.filter((a) => (a.tema.etiquetas || []).some((e) => e && e.nombre && e.nombre.toLowerCase() === etq.toLowerCase())) : acciones;
+  const motivo = AL_MOTIVOS.some(([k]) => k === alUi.motivo) ? alUi.motivo : "todos";
+  const contar = (k) => deEtq.filter((a) => k === "todos" || a.tipo === k).length;
+  $("alMotivos").innerHTML = (etq ? `<button type="button" class="ax-chip ax-chip-etq" data-al-quitar-etq title="Quitar el filtro de etiqueta">Etiqueta: ${escHtml(etq)} <span aria-hidden="true">✕</span></button>` : "")
+    + AL_MOTIVOS.map(([k, l]) => `<button type="button" class="ax-chip${k === motivo ? " activo" : ""}" data-al-motivo="${k}" aria-pressed="${k === motivo}">${l} (${contar(k)})</button>`).join("");
+  const lista = deEtq.filter((a) => motivo === "todos" || a.tipo === motivo);
+  els.tableAlertas.innerHTML = lista.map((a) => `
+    <tr class="ax-fila-click" data-tema="${escHtml(a.tema.id)}" title="Clic para abrir y editar el tema">
+      <td><span class="ax-tema-n">${escHtml(a.tema.nombre)}</span>${a.hito ? `<span class="ax-sub">Hito: ${escHtml(a.hito.nombre)}</span>` : ""}</td>
+      <td>${alEtiquetasHtml(a.tema, colores)}</td>
+      <td>${respDisplay(a.tema.responsable)}</td>
+      <td><span class="dg-pill ${a.clase}">${escHtml(a.motivo)}</span></td>
+      <td class="dg-r dg-mono">${fmtDateNice(a.fecha)}</td>
+    </tr>`).join("") || `<tr><td colspan="5" class="dg-vacio">No hay temas que pidan acción${etq || motivo !== "todos" ? " con este filtro" : ""}.</td></tr>`;
+
+  $("alMetricas").querySelectorAll("[data-al-metrica]").forEach((b) =>
+    b.addEventListener("click", () => { alUi.metrica = b.dataset.alMetrica; renderAlertas(); }));
+  document.querySelectorAll("#view-alertas [data-al-etiqueta]").forEach((b) =>
+    b.addEventListener("click", () => {
+      alUi.etiqueta = b.dataset.alEtiqueta;
+      alUi.motivo = "todos";
+      renderAlertas();
+      const quieto = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      $("alAcciones").scrollIntoView({ behavior: quieto ? "auto" : "smooth", block: "start" });
+    }));
+  $("alMotivos").querySelectorAll("[data-al-motivo]").forEach((b) =>
+    b.addEventListener("click", () => { alUi.motivo = b.dataset.alMotivo; renderAlertas(); }));
+  const quitar = $("alMotivos").querySelector("[data-al-quitar-etq]");
+  if (quitar) quitar.addEventListener("click", () => { alUi.etiqueta = ""; renderAlertas(); });
   els.tableAlertas.querySelectorAll("[data-tema]").forEach((row) =>
-    row.addEventListener("click", () => openTemaFormById(row.dataset.tema))
-  );
+    row.addEventListener("click", () => openTemaFormById(row.dataset.tema)));
 }
 
 // =========================================================

@@ -715,6 +715,158 @@ body:has(#view-dashboard.active) { background-color: var(--dg-bg); }
   .dg-resp-movil { display: block; }
 }
 
+/* ============== Alertas y Expedientes ==============
+   Misma paleta que el tablero de control: el contenido vive dentro de .dg
+   y reusa sus tarjetas, pildoras y botones. Prefijo propio: .ax- */
+body:has(#view-alertas.active), body:has(#view-expedientes.active) { --dg-bg: #EEF2F8; background-color: var(--dg-bg); }
+html[data-theme="dark"] body:has(#view-alertas.active), html[data-theme="dark"] body:has(#view-expedientes.active) { --dg-bg: #12162A; }
+#view-alertas .section-head, #view-expedientes .section-head { margin-bottom: 16px; gap: 12px; }
+/* Sin esto las tablas anchas estiran la pagina en vez de desplazarse dentro
+   de su tarjeta. */
+#view-alertas, #view-expedientes, #view-alertas > .dg, #view-expedientes > .dg { min-width: 0; }
+/* Al tocar una etiqueta la lista baja hasta aca: que no quede tapada por la
+   barra de arriba. */
+#alAcciones { scroll-margin-top: 112px; }
+.ax-bajada { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+
+.ax-titulo { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px 24px; margin-bottom: 12px; }
+.dg .ax-titulo h2 { margin: 0; }
+.dg .ax-desc { margin-top: 3px; font-size: 12.5px; color: var(--dg-fg2); }
+.ax-medir { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+/* Selector de opciones excluyentes (Medir por / Mostrar). */
+.ax-segmento { display: inline-flex; flex-wrap: wrap; gap: 3px; padding: 3px; border: 1px solid var(--dg-line); border-radius: 10px; background: var(--dg-panel2); }
+.dg .ax-seg {
+  height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--dg-fg2);
+  font: 600 12.5px/1 "IBM Plex Sans", system-ui, sans-serif; white-space: nowrap; cursor: pointer;
+}
+.dg .ax-seg.activo { background: var(--dg-navy); color: var(--dg-on-navy); }
+@media (hover: hover) { .dg .ax-seg:not(.activo):hover { background: var(--dg-panel); color: var(--dg-fg); } }
+
+/* Filtros de la lista de temas que piden accion. */
+.ax-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.dg .ax-chip {
+  height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--dg-resto); background: var(--dg-panel); color: var(--dg-fg);
+  font: 600 12.5px/1 "IBM Plex Sans", system-ui, sans-serif; white-space: nowrap; cursor: pointer;
+}
+.dg .ax-chip.activo { background: var(--dg-navy); border-color: var(--dg-navy); color: var(--dg-on-navy); }
+.dg .ax-chip-etq { background: var(--dg-info-bg); border-color: var(--dg-info); color: var(--dg-info-t); }
+@media (hover: hover) { .dg .ax-chip:not(.activo):hover { border-color: var(--dg-control); } }
+
+.ax-tabla-wrap { overflow-x: auto; }
+.dg .ax-tabla td { padding: 9px; vertical-align: top; }
+.ax-sub { display: block; margin-top: 2px; font-size: 12px; color: var(--dg-fg2); }
+.ax-fila-click { cursor: pointer; }
+@media (hover: hover) { .dg .ax-fila-click:hover td { background: var(--dg-panel2); } }
+.ax-tema-n, .dg .ax-tema { font-weight: 600; }
+.ax-etq-chip { display: inline-flex; align-items: center; margin-right: 10px; white-space: nowrap; }
+.ax-etq-chip .dg-muestra { width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+.ax-mas { color: var(--dg-fg2); }
+
+/* Mapa de calor. La columna de la etiqueta queda fija al desplazar. */
+.dg .ax-calor { min-width: 880px; }
+.dg .ax-calor td { vertical-align: middle; }
+.dg .ax-calor th.ax-sem { text-align: center; width: 7.5%; }
+.ax-calor th small { display: block; font-size: 9.5px; letter-spacing: .02em; text-transform: none; font-weight: 500; }
+.dg .ax-calor .ax-etq { position: sticky; left: 0; z-index: 1; min-width: 150px; }
+.dg .ax-calor tbody th {
+  font-size: 12.5px; font-weight: 600; letter-spacing: 0; text-transform: none; white-space: nowrap;
+  color: var(--dg-fg); background: var(--dg-panel); padding: 6px 9px;
+}
+.ax-etq .dg-enlace { display: inline-flex; align-items: center; font-weight: 600; }
+.ax-etq .dg-muestra { border-radius: 50%; width: 9px; height: 9px; }
+.dg .ax-calor td.ax-celda { padding: 3px; }
+.ax-celda span { display: flex; align-items: center; justify-content: center; height: 30px; border-radius: 6px; font-size: 12.5px; font-weight: 600; }
+.ax-tend { font-weight: 600; }
+.ax-senal .dg-pill { margin: 1px 0; }
+.ax-n0 { background: var(--dg-panel2); color: var(--dg-fg2); }
+.ax-n1 { background: #DCE6F8; color: #232B4D; }
+.ax-n2 { background: #B3CBF2; color: #232B4D; }
+.ax-n3 { background: #7FA6EC; color: #12162A; }
+.ax-n4 { background: #2F6FD0; color: #FFFFFF; }
+html[data-theme="dark"] .ax-n1 { background: #1E2D4F; color: #C9D3EE; }
+html[data-theme="dark"] .ax-n2 { background: #284278; color: #E6EAF5; }
+html[data-theme="dark"] .ax-n3 { background: #3B62A8; color: #FFFFFF; }
+html[data-theme="dark"] .ax-n4 { background: #6E9BEA; color: #12162A; }
+.ax-escala { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 10px; font-size: 11.5px; color: var(--dg-fg2); }
+.ax-escala i { width: 22px; height: 12px; border-radius: 3px; }
+.ax-escala .ax-n0 { border: 1px solid var(--dg-line); }
+.ax-escala span:first-child { margin-right: 4px; }
+.ax-escala span:last-child { margin-left: 4px; }
+.ax-alza { background: #FEEBDD; color: #A3480B; }
+html[data-theme="dark"] .ax-alza { background: #3A2414; color: #F2A36B; }
+
+/* Tarjetas de señales. */
+.ax-senales { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.ax-senal-card { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.dg .ax-senal-card h3 { margin: 0; font: 700 14px/1.3 var(--dg-titulos); }
+.dg .ax-senal-card p { font-size: 13px; color: var(--dg-fg2); }
+.dg .ax-ver { margin-top: auto; font-size: 13px; font-weight: 600; }
+.ax-sin-senales { grid-column: 1 / -1; }
+
+/* Expedientes. */
+.dg-kpis.ax-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.ax-kpis .dg-kpi-s { overflow: hidden; text-overflow: ellipsis; }
+.ax-barra { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 16px; margin-bottom: 14px; }
+.ax-buscar { flex: 1 1 340px; display: flex; flex-direction: column; gap: 5px; }
+.ax-buscar-caja {
+  display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 12px;
+  border: 1px solid var(--dg-control); border-radius: 8px; background: var(--dg-panel); color: var(--dg-fg2);
+}
+.ax-buscar-caja:focus-within { outline: 2px solid var(--dg-blue); outline-offset: 2px; }
+.ax-buscar-caja svg { flex: none; }
+.dg .ax-buscar-caja input {
+  flex: 1; min-width: 0; width: auto; height: 100%; padding: 0; border: 0; border-radius: 0; outline: 0; box-shadow: none;
+  background: transparent; color: var(--dg-fg); font: 400 13.5px "IBM Plex Sans", system-ui, sans-serif;
+}
+.dg .ax-buscar-caja input::placeholder { color: var(--dg-fg2); }
+.dg .ax-exp { min-width: 1000px; table-layout: fixed; }
+.dg .ax-exp th:nth-child(1) { width: 3%; }
+.dg .ax-exp th:nth-child(2) { width: 21%; }
+.dg .ax-exp th:nth-child(3) { width: 22%; }
+.dg .ax-exp th:nth-child(4) { width: 13%; }
+.dg .ax-exp th:nth-child(5) { width: 17%; }
+.dg .ax-exp th:nth-child(6) { width: 9%; }
+.dg .ax-exp th:nth-child(7) { width: 15%; }
+.ax-pos { color: var(--dg-fg2); font-weight: 600; }
+.dg .ax-num .dg-mono { white-space: normal; overflow-wrap: anywhere; font-size: 12.5px; }
+.ax-num .exp-numero-cell { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ax-revisar { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin-top: 6px; }
+.ax-sugerido { font-size: 12px; color: var(--dg-fg2); }
+.ax-sugerido code { font-family: "IBM Plex Mono", Consolas, monospace; font-size: 12px; color: var(--dg-fg); background: none; padding: 0; word-break: break-all; }
+.ax-dias { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 6px; }
+.ax-dias b { font: 700 16px/1.2 var(--dg-titulos); }
+.ax-dias span { font-size: 12px; color: var(--dg-fg2); }
+.ax-col-dias .dg-pista { height: 5px; margin-top: 6px; }
+.ax-rot-movil { display: none; font-family: "IBM Plex Sans", system-ui, sans-serif; }
+.ax-ult { color: var(--dg-fg2); }
+.ax-acc { text-align: right; }
+.dg .ax-editar { display: block; margin: 6px 0 0 auto; font-size: 12.5px; font-weight: 600; text-align: right; }
+.ax-resuelto .ax-tema, .ax-resuelto .dg-mono { color: var(--dg-fg2); }
+
+/* Celular: cada fila de las listas pasa a ser una ficha. */
+@media (max-width: 640px) {
+  .dg-kpis.ax-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ax-segmento { width: 100%; }
+  .dg .ax-seg { flex: 1; height: 36px; }
+  .dg .ax-chip { height: 36px; }
+  .dg .ax-ficha { min-width: 0; table-layout: auto; }
+  .dg .ax-editar { display: inline-block; margin: 0 0 0 12px; }
+  .ax-ficha thead { display: none; }
+  .ax-ficha, .ax-ficha tbody, .ax-ficha tr, .ax-ficha td { display: block; width: 100%; }
+  .dg .ax-ficha tr { padding: 10px 0; border-bottom: 1px solid var(--dg-line); }
+  .dg .ax-ficha tbody tr:last-child { border-bottom: 0; }
+  .dg .ax-ficha td { padding: 3px 0; border: 0; }
+  .dg .ax-ficha .dg-r { text-align: left; }
+  .ax-ficha .ax-pos { display: none; }
+  .ax-rot-movil { display: inline; }
+  .ax-acc { text-align: left; padding-top: 8px !important; }
+  .ax-acc .dg-btn { height: 36px; }
+  .dg .ax-ficha .ax-col-dias .dg-pista { max-width: 260px; }
+  .dg .ax-calor .ax-etq { min-width: 0; width: 128px; }
+  .dg .ax-calor tbody th { white-space: normal; line-height: 1.25; }
+}
+
 /* ============== Tables ==============
    Manual de marca v3.2, seccion 09 -- las tablas son lo mas sobrio del
    sistema: texto de 13px, lineas finas, sin cebreado ni bordes
