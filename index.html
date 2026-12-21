@@ -113,7 +113,6 @@
       <button class="tab-item" data-view="agenda"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="4.5" height="15" rx="2"/><rect x="9.75" y="4.5" width="4.5" height="10" rx="2"/><rect x="16" y="4.5" width="4.5" height="13" rx="2"/></svg></span><span>Temas</span></button>
       <button class="tab-item" data-view="tabla"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/></svg></span><span>Tabla</span></button>
       <button class="tab-item" data-view="expedientes"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h7l4 4v13a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"/><path d="M13 3v4h4"/><path d="M8 12h8M8 15.5h8M8 9h3"/></svg></span><span>Expedientes</span></button>
-      <button class="tab-item" data-view="alertas"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 4.5 1.8 5.8 1.8 5.8H4.2S6 14 6 9.5z"/><path d="M10 18.5a2 2 0 0 0 4 0"/></svg></span><span>Alertas</span></button>
       <button class="tab-item" data-view="calendario"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15.5" rx="4"/><path d="M3.5 10h17"/><path d="M8 3v4"/><path d="M16 3v4"/></svg></span><span>Calendario</span></button>
       <button class="tab-item" data-view="notas"><span class="ic"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 9h8M8 13h8M8 17h4"/></svg></span><span>Notas</span></button>
       <button class="board-menu-trigger" id="boardMenuBtn" title="Menú" aria-label="Menú"><svg class="icon-inline" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg></button>
@@ -159,7 +158,33 @@
               <div class="ax-chips dg-motivos" role="group" aria-label="Filtrar por motivo" id="dgMotivos"></div>
               <div id="dgAtencion"></div>
             </article>
-            <article class="dg-card" style="--p:1.06"><h2>Actividad reciente</h2><div id="dgActividad"></div></article>
+            <article class="dg-card" style="--p:1.06"><h2>Señales por etiqueta</h2><div id="dgSenales"></div></article>
+          </div>
+
+          <!-- Mapa de calor por etiqueta (ver renderDashCalor). -->
+          <div class="dg-fila">
+            <article class="dg-card dg-calor-card" style="--p:1">
+              <div class="ax-titulo">
+                <div>
+                  <h2>Mapa de calor por etiqueta · últimas 8 semanas</h2>
+                  <p class="ax-desc" id="dgCalorDesc"></p>
+                </div>
+                <div class="ax-medir">
+                  <span class="dg-lbl">Medir por</span>
+                  <div class="ax-segmento" role="group" aria-label="Medir por" id="dgMetricas"></div>
+                </div>
+              </div>
+              <div class="ax-tabla-wrap">
+                <table class="ax-tabla ax-calor">
+                  <thead id="dgCalorHead"></thead>
+                  <tbody id="dgCalor"></tbody>
+                </table>
+              </div>
+              <div class="ax-escala" aria-hidden="true"><span>Menos</span><i class="ax-n0"></i><i class="ax-n1"></i><i class="ax-n2"></i><i class="ax-n3"></i><i class="ax-n4"></i><span>Más</span></div>
+            </article>
+          </div>
+
+          <div class="dg-fila">
             <article class="dg-card" style="--p:1.5">
               <h2>Resumen ejecutivo de gestión</h2>
               <div class="dg-resumen"><div id="dgResumen"></div><div class="dg-acciones"><h3>Acciones sugeridas</h3><ul id="dgAcciones"></ul></div></div>
@@ -299,41 +324,6 @@
             </div>
           </article>
           <p class="dg-card dg-nota"><b>Cómo se lee.</b> «Días sin resolver» cuenta desde la fecha de inicio del expediente (o del tema o hito que lo cita) hasta hoy: en rojo pasados 90 días, en ámbar entre 31 y 90. La búsqueda por número ignora guiones, espacios y mayúsculas. Formato de GDE: <span class="dg-mono">EX-AÑO-NÚMERO--APN-REPARTICIÓN#MINISTERIO</span> (también vale con «- -»). «Marcar resuelto» lo pasa a Cerrado sin borrarlo: queda en «Resueltos» y se puede reabrir. También queda resuelto cuando se cierran todos los temas e hitos que lo citan.</p>
-        </div>
-      </section>
-
-      <!-- =================== ALERTAS =================== -->
-      <!-- Mapa de calor por etiqueta (ver renderAlertas). La lista de temas que
-           piden accion esta en el Dashboard, "Temas que requieren atencion". -->
-      <section class="view" id="view-alertas">
-        <div class="section-head">
-          <div>
-            <h2>Alertas</h2>
-            <p class="ax-bajada">Qué etiquetas están en alza, cuáles suman vencidos y cuáles se quedaron sin movimiento.</p>
-          </div>
-        </div>
-        <div class="dg">
-          <article class="dg-card">
-            <div class="ax-titulo">
-              <div>
-                <h2>Mapa de calor por etiqueta · últimas 8 semanas</h2>
-                <p class="ax-desc" id="alDesc"></p>
-              </div>
-              <div class="ax-medir">
-                <span class="dg-lbl">Medir por</span>
-                <div class="ax-segmento" role="group" aria-label="Medir por" id="alMetricas"></div>
-              </div>
-            </div>
-            <div class="ax-tabla-wrap">
-              <table class="ax-tabla ax-calor">
-                <thead id="alCalorHead"></thead>
-                <tbody id="alCalor"></tbody>
-              </table>
-            </div>
-            <div class="ax-escala" aria-hidden="true"><span>Menos</span><i class="ax-n0"></i><i class="ax-n1"></i><i class="ax-n2"></i><i class="ax-n3"></i><i class="ax-n4"></i><span>Más</span></div>
-          </article>
-          <section class="ax-senales" id="alSenales" aria-label="Señales por etiqueta"></section>
-          <p class="dg-card dg-nota"><b>Cómo se calcula.</b> Movimientos: altas de temas, cambios de estado, hitos y comentarios registrados en el historial. Tendencia: las últimas 4 semanas (28 días hasta hoy) contra las 4 anteriores; en vencidos, hoy contra hace 4 semanas. «En alza»: los movimientos suben 50 % o más y suman al menos 8. «Más vencidos»: hoy tiene al menos 2 temas vencidos más que hace 4 semanas. «Sin movimiento»: tiene temas abiertos y pasaron 14 días sin registros. Un tema con dos etiquetas cuenta en las dos. Tocá una etiqueta para ver sus temas en el Dashboard, en «Temas que requieren atención».</p>
         </div>
       </section>
 

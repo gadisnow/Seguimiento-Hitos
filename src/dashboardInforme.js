@@ -11,6 +11,8 @@ const NAVY = [35, 43, 77], AZUL = [47, 111, 208], TEXTO2 = [90, 100, 128], LINEA
 const TONOS = { info: [47, 111, 208], crit: [220, 76, 62], warn: [227, 160, 8], none: [154, 160, 174] };
 const TONO_ESTADO = { "En curso": "info", "Bloqueado": "crit", "En revision": "warn", "Pendiente": "none" };
 const MARGEN = 32;
+// Intensidad del mapa de calor (0 a 4), los mismos tonos que en pantalla.
+const CALOR = [[244, 247, 252], [220, 230, 248], [179, 203, 242], [127, 166, 236], [47, 111, 208]];
 
 // Montserrat reducida a caracteres latinos (licencia SIL OFL, en los
 // metadatos de cada archivo). Se pide recien al descargar el primer informe.
@@ -50,7 +52,7 @@ export async function informeDashboardPdf(d) {
     return MARGEN + 12;
   };
   // Tabla con titulo. numericas: indices de columnas alineadas a la derecha.
-  const tabla = ({ titulo, x = MARGEN, y, w = util, cabeza, filas, total, numericas = [], columnas = {} }) => {
+  const tabla = ({ titulo, x = MARGEN, y, w = util, cabeza, filas, total, numericas = [], columnas = {}, pintar }) => {
     escribir(titulo, x, y, { tam: 10.5, estilo: "bold" });
     autoTable(doc, {
       startY: y + 8, margin: { left: x, right: ancho - x - w, top: MARGEN, bottom: 40 }, tableWidth: w,
@@ -59,7 +61,7 @@ export async function informeDashboardPdf(d) {
       headStyles: { font: "Montserrat", fontStyle: "bold", fontSize: 7.5, textColor: 255, fillColor: NAVY, lineWidth: 0 },
       footStyles: { font: "Montserrat", fontStyle: "bold", textColor: NAVY, lineWidth: 0 },
       columnStyles: columnas,
-      didParseCell: (c) => { if (numericas.includes(c.column.index)) c.cell.styles.halign = "right"; },
+      didParseCell: (c) => { if (numericas.includes(c.column.index)) c.cell.styles.halign = "right"; pintar?.(c); },
       didDrawCell: (c) => {
         if (c.section !== "foot") return;
         doc.setDrawColor(...CONTROL); doc.setLineWidth(0.6);
@@ -148,9 +150,22 @@ export async function informeDashboardPdf(d) {
     y = tabla({ titulo: "Avance de hitos por tema", y, cabeza: ["Código", "Tema", "Hitos cumplidos", "Avance"], numericas: [2, 3],
       columnas: { 0: { cellWidth: 48 }, 2: { cellWidth: 100 }, 3: { cellWidth: 60 } }, filas: d.avance.map((a) => [a.id, a.nombre, `${a.hechos} de ${a.total}`, `${a.pct} %`]) }) + 28;
   }
-  if (d.actividad.length) {
-    y = lugar(y, 130);
-    y = tabla({ titulo: "Actividad reciente", y, cabeza: ["Fecha", "Actividad", "Tema"], columnas: { 0: { cellWidth: 60 }, 1: { cellWidth: 260 } }, filas: d.actividad }) + 28;
+  if (d.mapa.filas.length) {
+    y = lugar(y, 90);
+    y = tabla({ titulo: d.mapa.titulo, y, cabeza: d.mapa.cabeza, numericas: [9], filas: d.mapa.filas,
+      columnas: { 0: { cellWidth: 150 }, 9: { cellWidth: 70 }, ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [i + 1, { cellWidth: (util - 220) / 8 }])) },
+      pintar: (c) => {
+        if (c.column.index < 1 || c.column.index > 8) return;
+        c.cell.styles.halign = "center";
+        if (c.section !== "body") return;
+        const n = d.mapa.niveles[c.row.index][c.column.index - 1];
+        c.cell.styles.fillColor = CALOR[n];
+        c.cell.styles.textColor = n === 4 ? 255 : n ? NAVY : TEXTO2;
+      } }) + 28;
+  }
+  if (d.senales.length) {
+    y = lugar(y, 90);
+    y = tabla({ titulo: "Señales por etiqueta", y, cabeza: ["Etiqueta", "Señal", "Detalle"], columnas: { 0: { cellWidth: 150 }, 1: { cellWidth: 90 } }, filas: d.senales }) + 28;
   }
 
   // ---- Textos de cierre ----

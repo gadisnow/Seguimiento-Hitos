@@ -2326,7 +2326,6 @@ function renderAll() {
   renderTabla();
   renderExpedientes();
   renderNotas();
-  renderAlertas();
   renderReportes();
   renderResponsables();
   renderConfig();
@@ -2547,8 +2546,7 @@ function datosDashboard() {
       return { id: t.id, nombre: t.nombre, hechos, total, pct: Math.round((hechos / total) * 100) };
     }).sort((a, b) => b.pct - a.pct || b.total - a.total),
     atencion: alTemasAccion(activos, hoy),
-    actividad: temas.flatMap((t) => (t.historial || []).map((h) => ({ ...h, temaId: t.id, temaNombre: t.nombre })))
-      .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "")).slice(0, DASH_FILAS)
+    calor: dashCalor(sel, hoy)
   };
 }
 
@@ -2673,10 +2671,7 @@ function renderDashboard() {
     }).join("")}</tbody></table></div>${dashMasHtml("atencion", atencion.length)}`
     : `<p class="dg-vacio">${d.atencion.length ? "No hay temas con este motivo." : "No hay temas que requieran atención."}</p>`;
 
-  $("dgActividad").innerHTML = d.actividad.length
-    ? `<table><thead><tr><th>Fecha</th><th>Actividad</th><th>Tema</th></tr></thead><tbody>${d.actividad.map((ev) => `
-      <tr title="${escHtml(ev.by)}"><td>${fmtDateNice(ev.at)}</td><td>${escHtml(ev.event).replace(/\bH-\d+-\d+\b/g, `<span class="dg-mono">$&</span>`)}</td><td>${dashTemaHtml(ev.temaId, ev.temaNombre, "dg-azul dg-2lineas")}</td></tr>`).join("")}</tbody></table>`
-    : `<p class="dg-vacio">Sin actividad registrada.</p>`;
+  renderDashCalor(d);
 
   const resumen = dashResumen(d);
   $("dgResumen").innerHTML = resumen.parrafos.map((p) => `<p>${p.map((x) => (Array.isArray(x) ? `<b>${escHtml(x[0])}</b>` : escHtml(x))).join("")}</p>`).join("");
@@ -2716,6 +2711,8 @@ function dashNota(d, resto, corte) {
     "La antigüedad y los ingresos usan la fecha de inicio del tema; los cierres, su fecha de cierre. Las semanas van de lunes a domingo.",
     "Un hito está próximo a vencer cuando le quedan 7 días o menos; en ejecución incluye los que están en curso y en revisión.",
     "Requieren atención los temas activos vencidos o con un hito vencido, los que vencen en 15 días o menos y los que llevan más de 14 días sin movimiento.",
+    "El mapa de calor cuenta por semana y por etiqueta los movimientos (altas, cambios de estado, hitos y comentarios), los temas nuevos o los vencidos; la tendencia compara las últimas 4 semanas con las 4 anteriores.",
+    "Señales: «En alza», los movimientos suben 50 % o más y suman al menos 8; «Más vencidos», al menos 2 temas vencidos más que hace 4 semanas; «Sin movimiento», temas abiertos y 14 días sin registros.",
     d.sinInicio ? `${dashCant(d.sinInicio, "tema activo no tiene", "temas activos no tienen")} fecha de inicio y no ${d.sinInicio === 1 ? "entra" : "entran"} en la antigüedad.` : "",
     resto.length ? `Resto (${resto.length}): ${resto.map((r) => `${r.nombre} ${r.cant}`).join(", ")}.` : "",
     `Fuente: Notby, al ${corte}.`
@@ -2731,6 +2728,11 @@ function bindDashboard() {
   els.dash.addEventListener("click", (e) => {
     const filtro = e.target.closest("[data-dash-filtro]");
     if (filtro) return dashAlternarFiltro(filtro.dataset.dashFiltro, filtro.dataset.valor, e.ctrlKey || e.metaKey);
+    const metrica = e.target.closest("[data-dash-metrica]");
+    if (metrica) {
+      alUi.metrica = metrica.dataset.dashMetrica;
+      return renderDashboard();
+    }
     const motivo = e.target.closest("[data-dash-motivo]");
     if (motivo) {
       dashMotivo = motivo.dataset.dashMotivo;
@@ -2759,7 +2761,8 @@ function bindDashboard() {
     download(`informe-control-de-gestion-${d.hoy}.pdf`, await informeDashboardPdf({
       ...d, corte, pct: dashPct, resumen: dashResumen(d), nota: dashNota(d, etq.resto, corte), filasEtiqueta: etq.filas,
       filasResponsable: dashConResto(dashPorResponsable(dashTemas()), []).filas,
-      atencion: dashFilasAtencion(d), actividad: d.actividad.map((ev) => [fmtDateNice(ev.at), ev.event, ev.temaNombre]),
+      atencion: dashFilasAtencion(d), mapa: dashCalorPdf(d),
+      senales: alSenalesLista(d.calor.filas).map(({ f, s, texto }) => [f.nombre, AL_SENALES[s].label, texto]),
       generado: fmtDateTimeNice(new Date().toISOString()),
       filtros: [["Programa", d.sel.etiqueta], ["Responsable", d.sel.responsable], ["Estado", d.sel.estado], ["Prioridad", d.sel.prioridad]]
         .filter(([, v]) => v.length).map(([n, v]) => `${n}: ${v.join(", ")}`).join(" · ") || "ninguno"
@@ -5028,9 +5031,9 @@ async function expCambiarResuelto(e, resolver, boton) {
 // =========================================================
 // ALERTAS
 // =========================================================
-// Mapa de calor por etiqueta (ultimas 8 semanas) para ver cual esta ganando
-// peso. La lista de temas que piden accion vive en el Dashboard ("Temas que
-// requieren atencion", ver alTemasAccion).
+// Calculos de alertas que usa el Dashboard: mapa de calor por etiqueta
+// (ultimas 8 semanas), señales por etiqueta y "Temas que requieren atencion".
+// Ya no hay pestaña Alertas: todo se ve en el Dashboard.
 const AL_METRICAS = {
   mov: { label: "Movimientos", uno: "movimiento", varios: "movimientos", desc: "Movimientos por semana: altas, cambios de estado, hitos y comentarios registrados en el historial de cada tema." },
   nue: { label: "Temas nuevos", uno: "tema nuevo", varios: "temas nuevos", desc: "Temas que empezaron cada semana, según su fecha de inicio." },
@@ -5174,71 +5177,79 @@ function alTemasAccion(temas, hoy) {
   return out.sort((a, b) => orden[a.tipo] - orden[b.tipo] || (a.fecha || "").localeCompare(b.fecha || ""));
 }
 
-// Tocar una etiqueta en Alertas abre el Dashboard filtrado por ese Programa
-// (con los demas filtros limpios) y baja a "Temas que requieren atencion".
-function alVerEnDashboard(etiqueta) {
-  [els.dashFResponsable, els.dashFEstado, els.dashFPrioridad].forEach(clearSel);
-  [...els.dashFPrograma.options].forEach((o) => (o.selected = o.value === etiqueta));
-  syncMultiSelect(els.dashFPrograma);
-  dashMotivo = "todos";
-  navigateTo("dashboard");
-  renderDashboard();
-  const quieto = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  $("dgAtencionCard").scrollIntoView({ behavior: quieto ? "auto" : "smooth", block: "start" });
+// Texto de cada señal (tarjeta "Señales por etiqueta" e informe PDF).
+function alSenalTexto(f, s) {
+  if (s === "alza") return `${dashCant(f.m28, "movimiento", "movimientos")} en las últimas 4 semanas, contra ${f.m28p} en las 4 anteriores.${f.n28 ? ` Empezaron ${dashCant(f.n28, "tema nuevo", "temas nuevos")}.` : ""}`;
+  if (s === "venc") return `${dashCant(f.vHoy, "tema vencido", "temas vencidos")} hoy; hace 4 semanas había ${f.v28}.`;
+  return `Ningún movimiento en los últimos 14 días, con ${dashCant(f.abiertos, "tema abierto", "temas abiertos")}${f.vHoy ? ` y ${dashCant(f.vHoy, "vencido", "vencidos")}` : ""}.`;
 }
 
-function renderAlertas() {
-  const hoy = fmtDate(new Date());
-  const temas = getFilteredTemas();
-  const { semanas, filas } = alDatosEtiquetas(temas, hoy);
+// Primero las etiquetas en alza, despues las que suman vencidos y al final
+// las quietas.
+function alSenalesLista(filas) {
+  const orden = { alza: 0, venc: 1, quieto: 2 };
+  return filas.flatMap((f) => f.senales.map((s) => ({ f, s, texto: alSenalTexto(f, s) })))
+    .sort((a, b) => orden[a.s] - orden[b.s] || (a.s === "venc" ? b.f.vHoy - a.f.vHoy : b.f.m28 - a.f.m28));
+}
+
+// Intensidad de una celda del mapa de calor: 0 (vacia) a 4.
+function alNivel(v, max) {
+  return v ? Math.max(1, Math.ceil((v / max) * 4)) : 0;
+}
+
+// Mapa de calor del Dashboard: los temas con todos los filtros salvo
+// Programa; con Programa elegido, solo las filas de esas etiquetas.
+function dashCalor(sel, hoy) {
+  const { semanas, filas } = alDatosEtiquetas(dashTemas("etiqueta"), hoy);
+  return { semanas, filas: sel.etiqueta.length ? filas.filter((f) => sel.etiqueta.includes(f.nombre)) : filas };
+}
+
+// Dibuja "Señales por etiqueta" y el mapa de calor. Tocar una etiqueta filtra
+// el tablero por ese Programa, igual que el grafico de etiquetas.
+function renderDashCalor(d) {
   const met = AL_METRICAS[alUi.metrica] ? alUi.metrica : "mov";
   const def = AL_METRICAS[met];
+  const { semanas, filas } = d.calor;
+  const etiqueta = (f, lugar) => `<button type="button" class="dg-enlace" data-foco="${lugar}:${escHtml(f.nombre)}" data-dash-filtro="etiqueta" data-valor="${escHtml(f.nombre)}" aria-pressed="${d.sel.etiqueta.includes(f.nombre)}" title="${escHtml(f.nombre)}: clic para filtrar; Ctrl + clic para sumar."><span class="dg-muestra" style="background:${escHtml(f.color || "var(--dg-none)")}"></span>${escHtml(f.nombre)}</button>`;
 
-  $("alMetricas").innerHTML = Object.entries(AL_METRICAS).map(([k, m]) =>
-    `<button type="button" class="ax-seg${k === met ? " activo" : ""}" data-al-metrica="${k}" aria-pressed="${k === met}">${m.label}</button>`).join("");
-  $("alDesc").textContent = def.desc;
+  const senales = alSenalesLista(filas);
+  $("dgSenales").innerHTML = senales.length
+    ? `<ul class="dg-senales">${(dashAbiertas.has("senales") ? senales : senales.slice(0, DASH_FILAS)).map(({ f, s, texto }) => `
+      <li><span class="dg-pill ${AL_SENALES[s].clase}">${AL_SENALES[s].label}</span>${etiqueta(f, `senal-${s}`)}<p>${escHtml(texto)}</p></li>`).join("")}</ul>${dashMasHtml("senales", senales.length)}`
+    : `<p class="dg-vacio">${filas.length ? "Ninguna etiqueta cambió de ritmo en las últimas semanas: no hay señales." : "Todavía no hay temas con etiquetas."}</p>`;
 
+  $("dgMetricas").innerHTML = Object.entries(AL_METRICAS).map(([k, m]) =>
+    `<button type="button" class="ax-seg${k === met ? " activo" : ""}" data-foco="metrica:${k}" data-dash-metrica="${k}" aria-pressed="${k === met}">${m.label}</button>`).join("");
+  $("dgCalorDesc").textContent = def.desc;
   const max = Math.max(1, ...filas.flatMap((f) => f[met]));
-  $("alCalorHead").innerHTML = `<tr><th scope="col" class="ax-etq">Etiqueta</th>${semanas.map((s, i) =>
+  $("dgCalorHead").innerHTML = `<tr><th scope="col" class="ax-etq">Etiqueta</th>${semanas.map((s, i) =>
     `<th scope="col" class="ax-sem" title="Semana del ${fmtDateNice(s.desde)} al ${fmtDateNice(s.hasta)}">${escHtml(s.nombre)}${i === 7 ? "<small>en curso</small>" : ""}</th>`).join("")
   }<th scope="col" class="dg-r">Tendencia</th><th scope="col">Señal</th></tr>`;
-  $("alCalor").innerHTML = filas.map((f) => {
+  $("dgCalor").innerHTML = filas.map((f) => {
     const tend = alTendencia(f, met);
     const tendColor = tend.sube ? (met === "ven" ? "var(--dg-crit-t)" : "var(--dg-info-t)") : "var(--dg-fg2)";
     return `<tr>
-      <th scope="row" class="ax-etq"><button type="button" class="dg-enlace" data-al-etiqueta="${escHtml(f.nombre)}" title="Ver los temas de ${escHtml(f.nombre)} que requieren atención, en el Dashboard"><span class="dg-muestra" style="background:${escHtml(f.color || "var(--dg-none)")}"></span>${escHtml(f.nombre)}</button></th>
-      ${f[met].map((v, i) => {
-        const nivel = v ? Math.max(1, Math.ceil((v / max) * 4)) : 0;
-        return `<td class="ax-celda"><span class="ax-n${nivel}" title="${escHtml(`${f.nombre}, semana del ${semanas[i].nombre}: ${dashCant(v, def.uno, def.varios)}`)}">${v || "·"}</span></td>`;
-      }).join("")}
+      <th scope="row" class="ax-etq">${etiqueta(f, "calor")}</th>
+      ${f[met].map((v, i) => `<td class="ax-celda"><span class="ax-n${alNivel(v, max)}" title="${escHtml(`${f.nombre}, semana del ${semanas[i].nombre}: ${dashCant(v, def.uno, def.varios)}`)}">${v || "·"}</span></td>`).join("")}
       <td class="dg-r ax-tend" style="color:${tendColor}" title="${tend.detalle}">${tend.texto}</td>
       <td class="ax-senal">${f.senales.map((s) => `<span class="dg-pill ${AL_SENALES[s].clase}">${AL_SENALES[s].label}</span>`).join(" ") || `<span class="ax-sub">—</span>`}</td>
     </tr>`;
   }).join("") || `<tr><td colspan="11" class="dg-vacio">Todavía no hay temas con etiquetas.</td></tr>`;
+}
 
-  // Tarjetas: primero las etiquetas en alza, despues las que suman vencidos
-  // y al final las quietas.
-  const orden = { alza: 0, venc: 1, quieto: 2 };
-  const tarjetas = filas.flatMap((f) => f.senales.map((s) => ({ f, s })))
-    .sort((a, b) => orden[a.s] - orden[b.s] || (a.s === "venc" ? b.f.vHoy - a.f.vHoy : b.f.m28 - a.f.m28));
-  $("alSenales").innerHTML = tarjetas.slice(0, 8).map(({ f, s }) => {
-    const texto = s === "alza"
-      ? `${dashCant(f.m28, "movimiento", "movimientos")} en las últimas 4 semanas, contra ${f.m28p} en las 4 anteriores.${f.n28 ? ` Empezaron ${dashCant(f.n28, "tema nuevo", "temas nuevos")}.` : ""}`
-      : s === "venc"
-        ? `${dashCant(f.vHoy, "tema vencido", "temas vencidos")} hoy; hace 4 semanas había ${f.v28}.`
-        : `Ningún movimiento en los últimos 14 días, con ${dashCant(f.abiertos, "tema abierto", "temas abiertos")}${f.vHoy ? ` y ${dashCant(f.vHoy, "vencido", "vencidos")}` : ""}.`;
-    return `<article class="dg-card ax-senal-card">
-      <span class="dg-pill ${AL_SENALES[s].clase}">${AL_SENALES[s].label}</span>
-      <h3>${escHtml(f.nombre)}</h3>
-      <p>${texto}</p>
-      <button type="button" class="dg-enlace dg-azul ax-ver" data-al-etiqueta="${escHtml(f.nombre)}" title="Abre el Dashboard filtrado por ${escHtml(f.nombre)}">Ver temas de ${escHtml(f.nombre)}</button>
-    </article>`;
-  }).join("") || `<article class="dg-card ax-senal-card ax-sin-senales"><p class="dg-vacio">Ninguna etiqueta cambió de ritmo en las últimas semanas: no hay señales.</p></article>`;
-
-  $("alMetricas").querySelectorAll("[data-al-metrica]").forEach((b) =>
-    b.addEventListener("click", () => { alUi.metrica = b.dataset.alMetrica; renderAlertas(); }));
-  document.querySelectorAll("#view-alertas [data-al-etiqueta]").forEach((b) =>
-    b.addEventListener("click", () => alVerEnDashboard(b.dataset.alEtiqueta)));
+// Mapa de calor para el informe PDF (la misma medida elegida en pantalla).
+// Las flechas no estan en la tipografia del PDF: van como + y -.
+function dashCalorPdf(d) {
+  const met = AL_METRICAS[alUi.metrica] ? alUi.metrica : "mov";
+  const { semanas, filas } = d.calor;
+  const max = Math.max(1, ...filas.flatMap((f) => f[met]));
+  const tend = (t) => t.replace("▲ nuevo", "nuevo").replace("▲ ", "+").replace("▼ ", "-").replace("= igual", "igual").replace(/\u00a0/g, " ");
+  return {
+    titulo: `Mapa de calor por etiqueta · ${AL_METRICAS[met].label.toLowerCase()} por semana`,
+    cabeza: ["Etiqueta", ...semanas.map((s, i) => (i === 7 ? `${s.nombre} (en curso)` : s.nombre)), "Tendencia"],
+    filas: filas.map((f) => [f.nombre, ...f[met], tend(alTendencia(f, met).texto)]),
+    niveles: filas.map((f) => f[met].map((v) => alNivel(v, max)))
+  };
 }
 
 // =========================================================
