@@ -139,9 +139,9 @@ export async function informeDashboardPdf(d) {
 
   if (d.atencion.length) {
     y = lugar(y, 90);
-    y = tabla({ titulo: "Temas que requieren atención", y, cabeza: ["Código", "Tema", "Responsable", "Estado", "Prioridad", "Vencimiento", "Atraso"], numericas: [5, 6],
-      columnas: { 0: { cellWidth: 48 }, 2: { cellWidth: 150 }, 3: { cellWidth: 68 }, 4: { cellWidth: 60 }, 5: { cellWidth: 74 }, 6: { cellWidth: 56 } },
-      filas: d.atencion.map((t) => [t.id, t.nombre, t.responsable, t.estado, t.prioridad, t.vencimiento, `${t.atraso} ${t.atraso === 1 ? "día" : "días"}`]) }) + 28;
+    y = tabla({ titulo: "Temas que requieren atención", y, cabeza: ["Código", "Tema", "Responsable", "Estado", "Motivo", "Fecha"], numericas: [5],
+      columnas: { 0: { cellWidth: 48 }, 2: { cellWidth: 150 }, 3: { cellWidth: 68 }, 4: { cellWidth: 170 }, 5: { cellWidth: 60 } },
+      filas: d.atencion.map((t) => [t.id, t.hito ? `${t.nombre}\nHito: ${t.hito}` : t.nombre, t.responsable, t.estado, t.motivo, t.fechaTxt]) }) + 28;
   }
   if (d.avance.length) {
     y = lugar(y, 90);
@@ -184,8 +184,8 @@ export async function informeDashboardPdf(d) {
 
 export async function excelAtencion(filas) {
   const columnas = [
-    ["Código", 10, "id"], ["Tema", 52, "nombre"], ["Responsable", 30, "responsable"], ["Etiquetas", 28, "etiquetas"], ["Estado", 14, "estado"],
-    ["Prioridad", 11, "prioridad"], ["Expediente", 42, "expediente"], ["Vencimiento", 14, "fechaLimite"], ["Atraso (días)", 14, "atraso"]
+    ["Código", 10, "id"], ["Tema", 48, "nombre"], ["Hito", 26, "hito"], ["Responsable", 28, "responsable"], ["Etiquetas", 24, "etiquetas"],
+    ["Estado", 14, "estado"], ["Prioridad", 11, "prioridad"], ["Expediente", 40, "expediente"], ["Motivo", 30, "motivo"], ["Fecha", 12, "fecha"]
   ];
   const wb = new ExcelJS.Workbook();
   wb.creator = "Notby";
@@ -198,15 +198,16 @@ export async function excelAtencion(filas) {
     c.value = titulo;
     c.font = { ...fuente, bold: true, color: { argb: "FFFFFFFF" } };
     c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF232B4D" } };
-    c.alignment = { vertical: "middle", horizontal: i >= 7 ? "right" : "left", wrapText: true };
+    c.alignment = { vertical: "middle", horizontal: i === columnas.length - 1 ? "right" : "left", wrapText: true };
   });
   filas.forEach((f, n) => columnas.forEach(([, , clave], i) => {
     const c = ws.getRow(n + 2).getCell(i + 1);
-    c.value = clave === "fechaLimite" ? new Date(`${f.fechaLimite}T00:00:00Z`) : f[clave];
-    c.font = clave === "atraso" && f.atraso > 7 ? { ...fuente, bold: true, color: { argb: "FFB3261E" } } : fuente;
+    const esFecha = clave === "fecha" && f.fecha;
+    c.value = esFecha ? new Date(`${f.fecha}T00:00:00Z`) : f[clave];
+    c.font = clave === "motivo" && f.tipo === "venc" ? { ...fuente, bold: true, color: { argb: "FFB3261E" } } : fuente;
     c.alignment = { vertical: "top", wrapText: true };
     c.border = { bottom: { style: "thin", color: { argb: "FFDAE0EC" } } };
-    if (clave === "fechaLimite") c.numFmt = "dd/mm/yyyy";
+    if (esFecha) c.numFmt = "dd/mm/yyyy";
   }));
   ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: filas.length + 1, column: columnas.length } };
   return wb.xlsx.writeBuffer();

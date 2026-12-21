@@ -678,6 +678,7 @@ body:has(#view-dashboard.active) { background-color: var(--dg-bg); }
 .dg-abierta th { position: sticky; top: 0; }
 .dg .dg-mas { margin-top: 10px; font-size: 12.5px; font-weight: 600; color: var(--dg-blue); }
 .dg-resp-movil { display: none; font-weight: 400; font-size: 12px; color: var(--dg-fg2); }
+.dg-fecha-movil { display: none; margin-top: 4px; font-size: 12px; color: var(--dg-fg2); }
 
 .dg-resumen { display: grid; grid-template-columns: minmax(0, 1fr) 216px; gap: 16px; align-items: start; }
 .dg-resumen p { font-size: 13px; color: var(--dg-fg2); }
@@ -711,8 +712,8 @@ body:has(#view-dashboard.active) { background-color: var(--dg-bg); }
   .dg-cols i { width: 36px; }
   .dg-cols .dg-par i { width: 13px; }
   .dg-val, .dg-ejes { font-size: 11px; }
-  .dg-col-resp { display: none; }
-  .dg-resp-movil { display: block; }
+  .dg-col-resp, .dg-col-fecha { display: none; }
+  .dg-resp-movil, .dg-fecha-movil { display: block; }
 }
 
 /* ============== Alertas y Expedientes ==============
@@ -724,9 +725,9 @@ html[data-theme="dark"] body:has(#view-alertas.active), html[data-theme="dark"] 
 /* Sin esto las tablas anchas estiran la pagina en vez de desplazarse dentro
    de su tarjeta. */
 #view-alertas, #view-expedientes, #view-alertas > .dg, #view-expedientes > .dg { min-width: 0; }
-/* Al tocar una etiqueta la lista baja hasta aca: que no quede tapada por la
-   barra de arriba. */
-#alAcciones { scroll-margin-top: 112px; }
+/* Al tocar una etiqueta en Alertas, el Dashboard baja hasta "Temas que
+   requieren atencion": que no quede tapada por la barra de arriba. */
+#dgAtencionCard { scroll-margin-top: 112px; }
 .ax-bajada { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
 
 .ax-titulo { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 10px 24px; margin-bottom: 12px; }
@@ -743,14 +744,15 @@ html[data-theme="dark"] body:has(#view-alertas.active), html[data-theme="dark"] 
 .dg .ax-seg.activo { background: var(--dg-navy); color: var(--dg-on-navy); }
 @media (hover: hover) { .dg .ax-seg:not(.activo):hover { background: var(--dg-panel); color: var(--dg-fg); } }
 
-/* Filtros de la lista de temas que piden accion. */
+/* Filtro por motivo de "Temas que requieren atencion" (Dashboard). */
 .ax-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .dg .ax-chip {
   height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--dg-resto); background: var(--dg-panel); color: var(--dg-fg);
   font: 600 12.5px/1 "IBM Plex Sans", system-ui, sans-serif; white-space: nowrap; cursor: pointer;
 }
 .dg .ax-chip.activo { background: var(--dg-navy); border-color: var(--dg-navy); color: var(--dg-on-navy); }
-.dg .ax-chip-etq { background: var(--dg-info-bg); border-color: var(--dg-info); color: var(--dg-info-t); }
+.dg-motivos { margin: -2px 0 12px; }
+.dg-motivos .ax-chip { height: 28px; padding: 0 10px; font-size: 12px; }
 @media (hover: hover) { .dg .ax-chip:not(.activo):hover { border-color: var(--dg-control); } }
 
 .ax-tabla-wrap { overflow-x: auto; }
@@ -758,10 +760,7 @@ html[data-theme="dark"] body:has(#view-alertas.active), html[data-theme="dark"] 
 .ax-sub { display: block; margin-top: 2px; font-size: 12px; color: var(--dg-fg2); }
 .ax-fila-click { cursor: pointer; }
 @media (hover: hover) { .dg .ax-fila-click:hover td { background: var(--dg-panel2); } }
-.ax-tema-n, .dg .ax-tema { font-weight: 600; }
-.ax-etq-chip { display: inline-flex; align-items: center; margin-right: 10px; white-space: nowrap; }
-.ax-etq-chip .dg-muestra { width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
-.ax-mas { color: var(--dg-fg2); }
+.dg .ax-tema { font-weight: 600; }
 
 /* Mapa de calor. La columna de la etiqueta queda fija al desplazar. */
 .dg .ax-calor { min-width: 880px; }

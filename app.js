@@ -673,7 +673,6 @@ const els = {
   tableExpedientes:   $("tableExpedientes"),
   notasGrid:          $("notasGrid"),
   notaGrupoPills:     $("notaGrupoPills"),
-  tableAlertas:       $("tableAlertas"),
   reportCards:        $("reportCards"),
   drawer:             $("drawer"),
   drawerBody:         $("drawerBody"),
@@ -792,6 +791,7 @@ const DASH_ESTADO_TONO = { "En curso": "info", "Bloqueado": "crit", "En revision
 const DASH_BARRAS = 12; // barras por grafico, el resto se agrupa
 const DASH_FILAS = 5;   // filas de una lista antes de "Ver todos"
 const dashAbiertas = new Set(); // listas con "Ver todos" abierto
+let dashMotivo = "todos"; // filtro por motivo de "Temas que requieren atencion"
 let kpiSnapshotSavedKey = null; // `${pizarraId}:${fecha}` ya guardado esta sesion
 
 // =========================================================
@@ -2546,9 +2546,7 @@ function datosDashboard() {
       const hechos = hitosDe(t).filter((h) => h.estado === "Cerrado").length, total = hitosDe(t).length;
       return { id: t.id, nombre: t.nombre, hechos, total, pct: Math.round((hechos / total) * 100) };
     }).sort((a, b) => b.pct - a.pct || b.total - a.total),
-    atencion: activos.filter((t) => daysUntil(t.fechaLimite) < 0)
-      .sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite))
-      .map((t) => ({ tema: t, atraso: -daysUntil(t.fechaLimite) })),
+    atencion: alTemasAccion(activos, hoy),
     actividad: temas.flatMap((t) => (t.historial || []).map((h) => ({ ...h, temaId: t.id, temaNombre: t.nombre })))
       .sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || "")).slice(0, DASH_FILAS)
   };
@@ -2658,11 +2656,22 @@ function renderDashboard() {
       <div class="dg-avance-f">${dashTemaHtml(x.id, x.nombre, "dg-2lineas")}<span class="dg-pista" title="${x.hechos} de ${x.total} hitos cumplidos"><i style="width:${x.pct}%;background:var(--dg-blue)"></i></span><b>${x.pct} %</b></div>`).join("")}</div>${dashMasHtml("avance", d.avance.length)}`
     : `<p class="dg-vacio">Sin temas activos con hitos.</p>`;
 
-  $("dgExcel").disabled = !d.atencion.length;
-  $("dgAtencion").innerHTML = d.atencion.length
-    ? `<div${dashAbiertas.has("atencion") ? ` class="dg-abierta"` : ""}><table><thead><tr><th>Tema</th><th class="dg-col-resp">Responsable</th><th class="dg-r">Vencimiento</th><th class="dg-r">Atraso</th></tr></thead><tbody>${(dashAbiertas.has("atencion") ? d.atencion : d.atencion.slice(0, DASH_FILAS)).map(({ tema: t, atraso }) => `
-      <tr><td><b style="font-weight:600">${dashTemaHtml(t.id, t.nombre, "dg-2lineas")}</b><span class="dg-resp-movil">${escHtml(unique(ttNombresResp(t)).join(" / ") || "Sin responsable")}</span></td><td class="dg-col-resp">${unique(ttNombresResp(t)).map(escHtml).join("&nbsp;/<br>") || "Sin responsable"}</td><td class="dg-r">${fmtDateNice(t.fechaLimite)}</td><td class="dg-r"><span class="dg-pill dg-${atraso > 7 ? "crit" : "warn"}">${dashCant(atraso, "día", "días")}</span></td></tr>`).join("")}</tbody></table></div>${dashMasHtml("atencion", d.atencion.length)}`
-    : `<p class="dg-vacio">No hay temas vencidos.</p>`;
+  // Vencidos (tema u hito), por vencer y sin movimiento, filtrables por motivo.
+  if (!AL_MOTIVOS.some(([k]) => k === dashMotivo)) dashMotivo = "todos";
+  const atencion = dashMotivo === "todos" ? d.atencion : d.atencion.filter((a) => a.tipo === dashMotivo);
+  $("dgMotivos").innerHTML = AL_MOTIVOS.map(([k, l]) => {
+    const n = k === "todos" ? d.atencion.length : d.atencion.filter((a) => a.tipo === k).length;
+    return `<button type="button" class="ax-chip${k === dashMotivo ? " activo" : ""}" data-foco="motivo:${k}" data-dash-motivo="${k}" aria-pressed="${k === dashMotivo}">${l} (${n})</button>`;
+  }).join("");
+  $("dgExcel").disabled = !atencion.length;
+  $("dgAtencion").innerHTML = atencion.length
+    ? `<div${dashAbiertas.has("atencion") ? ` class="dg-abierta"` : ""}><table><thead><tr><th>Tema</th><th class="dg-col-resp">Responsable</th><th>Motivo</th><th class="dg-r dg-col-fecha">Fecha</th></tr></thead><tbody>${(dashAbiertas.has("atencion") ? atencion : atencion.slice(0, DASH_FILAS)).map((a) => {
+      const t = a.tema, resp = unique(ttNombresResp(t));
+      const hito = a.hito ? `<span class="ax-sub">Hito: ${escHtml(a.hito.nombre)}${a.extra ? ` · y ${a.extra} más ${a.extra === 1 ? "vencido" : "vencidos"}` : ""}</span>` : "";
+      return `
+      <tr><td><b style="font-weight:600">${dashTemaHtml(t.id, t.nombre, "dg-2lineas")}</b>${hito}<span class="dg-resp-movil">${escHtml(resp.join(" / ") || "Sin responsable")}</span></td><td class="dg-col-resp">${resp.map(escHtml).join("&nbsp;/<br>") || "Sin responsable"}</td><td><span class="dg-pill ${a.clase}">${escHtml(a.motivo)}</span><span class="dg-fecha-movil">${fmtDateNice(a.fecha)}</span></td><td class="dg-r dg-col-fecha">${fmtDateNice(a.fecha)}</td></tr>`;
+    }).join("")}</tbody></table></div>${dashMasHtml("atencion", atencion.length)}`
+    : `<p class="dg-vacio">${d.atencion.length ? "No hay temas con este motivo." : "No hay temas que requieran atención."}</p>`;
 
   $("dgActividad").innerHTML = d.actividad.length
     ? `<table><thead><tr><th>Fecha</th><th>Actividad</th><th>Tema</th></tr></thead><tbody>${d.actividad.map((ev) => `
@@ -2706,6 +2715,7 @@ function dashNota(d, resto, corte) {
     "Un tema puede tener más de un responsable y más de una etiqueta: por eso esos dos gráficos pueden sumar más que la cartera.",
     "La antigüedad y los ingresos usan la fecha de inicio del tema; los cierres, su fecha de cierre. Las semanas van de lunes a domingo.",
     "Un hito está próximo a vencer cuando le quedan 7 días o menos; en ejecución incluye los que están en curso y en revisión.",
+    "Requieren atención los temas activos vencidos o con un hito vencido, los que vencen en 15 días o menos y los que llevan más de 14 días sin movimiento.",
     d.sinInicio ? `${dashCant(d.sinInicio, "tema activo no tiene", "temas activos no tienen")} fecha de inicio y no ${d.sinInicio === 1 ? "entra" : "entran"} en la antigüedad.` : "",
     resto.length ? `Resto (${resto.length}): ${resto.map((r) => `${r.nombre} ${r.cant}`).join(", ")}.` : "",
     `Fuente: Notby, al ${corte}.`
@@ -2721,6 +2731,11 @@ function bindDashboard() {
   els.dash.addEventListener("click", (e) => {
     const filtro = e.target.closest("[data-dash-filtro]");
     if (filtro) return dashAlternarFiltro(filtro.dataset.dashFiltro, filtro.dataset.valor, e.ctrlKey || e.metaKey);
+    const motivo = e.target.closest("[data-dash-motivo]");
+    if (motivo) {
+      dashMotivo = motivo.dataset.dashMotivo;
+      return renderDashboard();
+    }
     const mas = e.target.closest("[data-dash-mas]");
     if (mas) {
       const lista = mas.dataset.dashMas;
@@ -2752,16 +2767,21 @@ function bindDashboard() {
   });
   exportar($("dgExcel"), async () => {
     const d = datosDashboard();
-    download(`temas-que-requieren-atencion-${d.hoy}.xlsx`, await excelAtencion(dashFilasAtencion(d)), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    download(`temas-que-requieren-atencion-${d.hoy}.xlsx`, await excelAtencion(dashFilasAtencion(d, dashMotivo)), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
   });
 }
 
-function dashFilasAtencion(d) {
-  return d.atencion.map(({ tema: t, atraso }) => ({
-    id: t.id, nombre: t.nombre, responsable: unique(ttNombresResp(t)).join(", ") || "Sin responsable",
-    etiquetas: (t.etiquetas || []).map((e) => e.nombre).join(", "), estado: REPORT_ESTADO_DISPLAY[t.estado] || t.estado,
-    prioridad: t.prioridad, expediente: t.expediente, fechaLimite: t.fechaLimite, vencimiento: fmtDateNice(t.fechaLimite), atraso
-  }));
+// Filas para el Excel (solo el motivo elegido) y el informe PDF (todos).
+function dashFilasAtencion(d, motivo = "todos") {
+  return d.atencion.filter((a) => motivo === "todos" || a.tipo === motivo).map((a) => {
+    const t = a.tema;
+    return {
+      id: t.id, nombre: t.nombre, hito: a.hito ? a.hito.nombre : "", responsable: unique(ttNombresResp(t)).join(", ") || "Sin responsable",
+      etiquetas: (t.etiquetas || []).map((e) => e.nombre).join(", "), estado: REPORT_ESTADO_DISPLAY[t.estado] || t.estado,
+      prioridad: t.prioridad, expediente: t.expediente, tipo: a.tipo,
+      motivo: a.motivo + (a.extra ? ` (y ${a.extra} más)` : ""), fecha: a.fecha, fechaTxt: fmtDateNice(a.fecha)
+    };
+  });
 }
 
 // =========================================================
@@ -5008,10 +5028,9 @@ async function expCambiarResuelto(e, resolver, boton) {
 // =========================================================
 // ALERTAS
 // =========================================================
-// Arriba, un mapa de calor por etiqueta (ultimas 8 semanas) para ver cual
-// esta ganando peso; abajo, los temas que piden accion con los criterios de
-// siempre: vencidos (tema u hito), por vencer en 15 dias y sin movimiento
-// hace mas de 14.
+// Mapa de calor por etiqueta (ultimas 8 semanas) para ver cual esta ganando
+// peso. La lista de temas que piden accion vive en el Dashboard ("Temas que
+// requieren atencion", ver alTemasAccion).
 const AL_METRICAS = {
   mov: { label: "Movimientos", uno: "movimiento", varios: "movimientos", desc: "Movimientos por semana: altas, cambios de estado, hitos y comentarios registrados en el historial de cada tema." },
   nue: { label: "Temas nuevos", uno: "tema nuevo", varios: "temas nuevos", desc: "Temas que empezaron cada semana, según su fecha de inicio." },
@@ -5023,7 +5042,7 @@ const AL_SENALES = {
   quieto: { label: "Sin movimiento", clase: "dg-none" }
 };
 const AL_MOTIVOS = [["todos", "Todos"], ["venc", "Vencidos"], ["prox", "Por vencer"], ["quieto", "Sin movimiento"]];
-const alUi = { metrica: "mov", motivo: "todos", etiqueta: "" };
+const alUi = { metrica: "mov" };
 
 // Dia (local) de una entrada del historial.
 function alFechaMov(h) {
@@ -5126,6 +5145,9 @@ function alTendencia(f, met) {
   return { texto: `${pct > 0 ? "▲" : "▼"} ${Math.abs(pct)}\u00a0%`, sube: pct > 0, detalle };
 }
 
+// "Temas que requieren atencion" del Dashboard: vencido (el tema o un hito),
+// por vencer en 15 dias o menos y sin movimiento hace mas de 14 (los mismos
+// criterios que tenia la lista de la pestaña Alertas).
 function alTemasAccion(temas, hoy) {
   const out = [];
   const enDias = (n) => dashCant(n, "día", "días");
@@ -5136,15 +5158,12 @@ function alTemasAccion(temas, hoy) {
       if (d < 0) out.push({ tema: t, tipo: "venc", clase: "dg-crit", motivo: `Vencido hace ${enDias(-d)}`, fecha: t.fechaLimite });
       else if (d <= 15) out.push({ tema: t, tipo: "prox", clase: d === 0 ? "dg-crit" : d <= 7 ? "dg-warn" : "dg-info", motivo: d === 0 ? "Vence hoy" : `Vence en ${enDias(d)}`, fecha: t.fechaLimite });
     }
-    // Una fila por tema con el hito vencido mas antiguo, como antes.
+    // Una fila por tema con el hito vencido mas antiguo.
     const vencidos = hitosDe(t).filter((h) => h.estado !== "Cerrado" && daysUntil(h.fechaLimite) < 0)
       .sort((a, b) => (a.fechaLimite || "").localeCompare(b.fechaLimite || ""));
     if (vencidos.length) {
       const h = vencidos[0];
-      out.push({
-        tema: t, hito: h, tipo: "venc", clase: "dg-crit", fecha: h.fechaLimite,
-        motivo: `Hito vencido hace ${enDias(-daysUntil(h.fechaLimite))}${vencidos.length > 1 ? ` (y ${vencidos.length - 1} más)` : ""}`
-      });
+      out.push({ tema: t, hito: h, extra: vencidos.length - 1, tipo: "venc", clase: "dg-crit", fecha: h.fechaLimite, motivo: `Hito vencido hace ${enDias(-daysUntil(h.fechaLimite))}` });
     }
     const quieto = daysBetween(t.ultimaActualizacion, hoy);
     if (t.ultimaActualizacion && quieto > 14) {
@@ -5155,18 +5174,22 @@ function alTemasAccion(temas, hoy) {
   return out.sort((a, b) => orden[a.tipo] - orden[b.tipo] || (a.fecha || "").localeCompare(b.fecha || ""));
 }
 
-function alEtiquetasHtml(t, colores) {
-  const etq = (t.etiquetas || []).filter((e) => e && e.nombre);
-  if (!etq.length) return `<span class="ax-sub">—</span>`;
-  return etq.slice(0, 2).map((e) =>
-    `<span class="ax-etq-chip"><span class="dg-muestra" style="background:${escHtml(colores.get(e.nombre.toLowerCase()) || alColorPunto(e.color) || "var(--dg-none)")}"></span>${escHtml(e.nombre)}</span>`
-  ).join("") + (etq.length > 2 ? `<span class="ax-etq-chip ax-mas">+${etq.length - 2}</span>` : "");
+// Tocar una etiqueta en Alertas abre el Dashboard filtrado por ese Programa
+// (con los demas filtros limpios) y baja a "Temas que requieren atencion".
+function alVerEnDashboard(etiqueta) {
+  [els.dashFResponsable, els.dashFEstado, els.dashFPrioridad].forEach(clearSel);
+  [...els.dashFPrograma.options].forEach((o) => (o.selected = o.value === etiqueta));
+  syncMultiSelect(els.dashFPrograma);
+  dashMotivo = "todos";
+  navigateTo("dashboard");
+  renderDashboard();
+  const quieto = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  $("dgAtencionCard").scrollIntoView({ behavior: quieto ? "auto" : "smooth", block: "start" });
 }
 
 function renderAlertas() {
   const hoy = fmtDate(new Date());
   const temas = getFilteredTemas();
-  const colores = alColoresEtiquetas();
   const { semanas, filas } = alDatosEtiquetas(temas, hoy);
   const met = AL_METRICAS[alUi.metrica] ? alUi.metrica : "mov";
   const def = AL_METRICAS[met];
@@ -5183,7 +5206,7 @@ function renderAlertas() {
     const tend = alTendencia(f, met);
     const tendColor = tend.sube ? (met === "ven" ? "var(--dg-crit-t)" : "var(--dg-info-t)") : "var(--dg-fg2)";
     return `<tr>
-      <th scope="row" class="ax-etq"><button type="button" class="dg-enlace" data-al-etiqueta="${escHtml(f.nombre)}" title="Ver los temas de ${escHtml(f.nombre)} que piden acción"><span class="dg-muestra" style="background:${escHtml(f.color || "var(--dg-none)")}"></span>${escHtml(f.nombre)}</button></th>
+      <th scope="row" class="ax-etq"><button type="button" class="dg-enlace" data-al-etiqueta="${escHtml(f.nombre)}" title="Ver los temas de ${escHtml(f.nombre)} que requieren atención, en el Dashboard"><span class="dg-muestra" style="background:${escHtml(f.color || "var(--dg-none)")}"></span>${escHtml(f.nombre)}</button></th>
       ${f[met].map((v, i) => {
         const nivel = v ? Math.max(1, Math.ceil((v / max) * 4)) : 0;
         return `<td class="ax-celda"><span class="ax-n${nivel}" title="${escHtml(`${f.nombre}, semana del ${semanas[i].nombre}: ${dashCant(v, def.uno, def.varios)}`)}">${v || "·"}</span></td>`;
@@ -5208,43 +5231,14 @@ function renderAlertas() {
       <span class="dg-pill ${AL_SENALES[s].clase}">${AL_SENALES[s].label}</span>
       <h3>${escHtml(f.nombre)}</h3>
       <p>${texto}</p>
-      <button type="button" class="dg-enlace dg-azul ax-ver" data-al-etiqueta="${escHtml(f.nombre)}">Ver temas de ${escHtml(f.nombre)}</button>
+      <button type="button" class="dg-enlace dg-azul ax-ver" data-al-etiqueta="${escHtml(f.nombre)}" title="Abre el Dashboard filtrado por ${escHtml(f.nombre)}">Ver temas de ${escHtml(f.nombre)}</button>
     </article>`;
   }).join("") || `<article class="dg-card ax-senal-card ax-sin-senales"><p class="dg-vacio">Ninguna etiqueta cambió de ritmo en las últimas semanas: no hay señales.</p></article>`;
-
-  const acciones = alTemasAccion(temas.filter((t) => !t.esArchivado), hoy);
-  const etq = alUi.etiqueta;
-  const deEtq = etq ? acciones.filter((a) => (a.tema.etiquetas || []).some((e) => e && e.nombre && e.nombre.toLowerCase() === etq.toLowerCase())) : acciones;
-  const motivo = AL_MOTIVOS.some(([k]) => k === alUi.motivo) ? alUi.motivo : "todos";
-  const contar = (k) => deEtq.filter((a) => k === "todos" || a.tipo === k).length;
-  $("alMotivos").innerHTML = (etq ? `<button type="button" class="ax-chip ax-chip-etq" data-al-quitar-etq title="Quitar el filtro de etiqueta">Etiqueta: ${escHtml(etq)} <span aria-hidden="true">✕</span></button>` : "")
-    + AL_MOTIVOS.map(([k, l]) => `<button type="button" class="ax-chip${k === motivo ? " activo" : ""}" data-al-motivo="${k}" aria-pressed="${k === motivo}">${l} (${contar(k)})</button>`).join("");
-  const lista = deEtq.filter((a) => motivo === "todos" || a.tipo === motivo);
-  els.tableAlertas.innerHTML = lista.map((a) => `
-    <tr class="ax-fila-click" data-tema="${escHtml(a.tema.id)}" title="Clic para abrir y editar el tema">
-      <td><span class="ax-tema-n">${escHtml(a.tema.nombre)}</span>${a.hito ? `<span class="ax-sub">Hito: ${escHtml(a.hito.nombre)}</span>` : ""}</td>
-      <td>${alEtiquetasHtml(a.tema, colores)}</td>
-      <td>${respDisplay(a.tema.responsable)}</td>
-      <td><span class="dg-pill ${a.clase}">${escHtml(a.motivo)}</span></td>
-      <td class="dg-r dg-mono">${fmtDateNice(a.fecha)}</td>
-    </tr>`).join("") || `<tr><td colspan="5" class="dg-vacio">No hay temas que pidan acción${etq || motivo !== "todos" ? " con este filtro" : ""}.</td></tr>`;
 
   $("alMetricas").querySelectorAll("[data-al-metrica]").forEach((b) =>
     b.addEventListener("click", () => { alUi.metrica = b.dataset.alMetrica; renderAlertas(); }));
   document.querySelectorAll("#view-alertas [data-al-etiqueta]").forEach((b) =>
-    b.addEventListener("click", () => {
-      alUi.etiqueta = b.dataset.alEtiqueta;
-      alUi.motivo = "todos";
-      renderAlertas();
-      const quieto = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      $("alAcciones").scrollIntoView({ behavior: quieto ? "auto" : "smooth", block: "start" });
-    }));
-  $("alMotivos").querySelectorAll("[data-al-motivo]").forEach((b) =>
-    b.addEventListener("click", () => { alUi.motivo = b.dataset.alMotivo; renderAlertas(); }));
-  const quitar = $("alMotivos").querySelector("[data-al-quitar-etq]");
-  if (quitar) quitar.addEventListener("click", () => { alUi.etiqueta = ""; renderAlertas(); });
-  els.tableAlertas.querySelectorAll("[data-tema]").forEach((row) =>
-    row.addEventListener("click", () => openTemaFormById(row.dataset.tema)));
+    b.addEventListener("click", () => alVerEnDashboard(b.dataset.alEtiqueta)));
 }
 
 // =========================================================
